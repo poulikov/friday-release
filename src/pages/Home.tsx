@@ -264,7 +264,7 @@ export default function Home() {
       {webglError && (
         <div className="screen-layer modal-backdrop">
           <section className="modal-card">
-            <div className="modal-tag coral-tag">WEBGL НЕДОСУПЕН</div>
+            <div className="modal-tag coral-tag">WEBGL НЕДОСТУПЕН</div>
             <h2>НУЖЕН 3D-РЕНДЕР</h2>
             <p className="modal-sub">Браузер не смог создать WebGL-контекст. Включи аппаратное ускорение в настройках браузера или открой игру в другом браузере.</p>
             <button type="button" className="cta-primary compact" onClick={() => setBootNonce((n) => n + 1)}>Попробовать снова</button>
