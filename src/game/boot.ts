@@ -1,47 +1,48 @@
 import { FridayGame } from './game';
 
-let instance: FridayGame | null = null;
+declare global {
+  interface Window {
+    __gameProbe?: () => { x: number; y: number; z: number };
+    __GAME_READY__?: boolean;
+    __gameDebug?: Record<string, unknown>;
+    __fridayGame?: FridayGame | null;
+  }
+}
 
-export function startGame(container: HTMLElement): FridayGame {
-  if (instance) instance.dispose();
-  instance = new FridayGame(container);
-  (window as unknown as { __gameProbe: unknown }).__gameProbe = {
-    getRendererInfo: () => {
-      const r = instance?.renderer;
-      if (!r) return null;
-      return {
-        isWebGL2: r.capabilities.isWebGL2,
-        maxTextureSize: r.capabilities.maxTextureSize,
-        precision: r.capabilities.precision,
-        drawCalls: r.info.render.calls,
-        triangles: r.info.render.triangles,
-      };
-    },
-    getState: () => ({
-      state: instance?.state.current,
-      score: instance?.score,
-      kills: instance?.kills,
-      wave: instance?.wave,
-      hp: instance?.hp,
-      enemies: instance?.enemies.length,
-      projectiles: instance?.projectiles.activeCount(),
-      particles: instance?.particles.activeCount(),
-      playerPos: instance ? { ...instance.player.pos } : null,
-      rendererReady: Boolean(instance?.renderer),
-      rigInScene: Boolean(instance && instance.rig.root.parent === instance.scene),
-      rigVisible: instance?.rig.root.visible,
-    }),
+let current: FridayGame | null = null;
+
+export function getGame(): FridayGame | null {
+  return current;
+}
+
+export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement | null = null): void {
+  stopGame();
+  window.__GAME_READY__ = false;
+  current = new FridayGame(canvas, overlay);
+  window.__fridayGame = current;
+  window.__gameProbe = () => {
+    const g = current;
+    if (!g) return { x: 0, y: 0, z: 0 };
+    const rootPos = (g as unknown as { playerRig: { root: { position: { x: number; y: number; z: number } } } }).playerRig.root.position;
+    return { x: rootPos.x, y: rootPos.y, z: rootPos.z };
   };
-  (window as unknown as { __GAME_READY__: boolean }).__GAME_READY__ = true;
-  (window as unknown as { __gameDebug: unknown }).__gameDebug = instance;
-  return instance;
+  window.__gameDebug = {
+    jumpToWave: (n: number) => current?.debugJumpToWave(n),
+    busy: () => current?.debugBusyScene(),
+    gameOver: () => current?.debugForceGameOver(),
+    victory: () => current?.debugForceVictory(),
+    hotfix: () => {
+      const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
+      if (g) {
+        g.hotfix = 100;
+        g.tryHotfix();
+      }
+    },
+  };
 }
 
 export function stopGame(): void {
-  instance?.dispose();
-  instance = null;
-}
-
-export function getGame(): FridayGame | null {
-  return instance;
+  current?.dispose();
+  current = null;
+  window.__fridayGame = null;
 }

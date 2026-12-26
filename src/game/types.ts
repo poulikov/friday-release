@@ -1,60 +1,42 @@
+/**
+ * types.ts — shared types.
+ */
+
 export interface Vec3 {
   x: number;
   y: number;
   z: number;
 }
 
+/** Camera pose (right-handed): yaw around the Y axis (turning right increases in the negative direction), pitch around the X axis (looking up is positive). */
 export interface CameraRig {
-  position: Vec3;
-  target: Vec3;
-  fov: number;
-  shake: number;
+  yaw: number;
+  pitch: number;
+  pos: Vec3;
 }
 
+/** Common interface for pooled objects: avoids allocation in the hot loop. */
 export interface Poolable {
-  active: boolean;
+  alive: boolean;
+  reset(): void;
 }
 
 export class Pool<T extends Poolable> {
-  readonly items: T[] = [];
-  private factory: () => T;
-  private cursor = 0;
-
-  constructor(size: number, factory: () => T) {
-    this.factory = factory;
-    for (let i = 0; i < size; i++) {
-      const item = factory();
-      item.active = false;
-      this.items.push(item);
-    }
+  private items: T[] = [];
+  constructor(private factory: () => T, size: number) {
+    for (let i = 0; i < size; i++) this.items.push(factory());
   }
-
-  spawn(): T {
-    const n = this.items.length;
-    for (let i = 0; i < n; i++) {
-      const idx = (this.cursor + i) % n;
-      const item = this.items[idx];
-      if (!item.active) {
-        item.active = true;
-        this.cursor = (idx + 1) % n;
-        return item;
+  obtain(): T | null {
+    for (const it of this.items) {
+      if (!it.alive) {
+        it.alive = true;
+        it.reset();
+        return it;
       }
     }
-    const fallback = this.items[this.cursor];
-    this.cursor = (this.cursor + 1) % n;
-    return fallback;
+    return null; // pool exhausted: rather spawn nothing than allocate in the hot loop
   }
-
-  activeCount(): number {
-    let count = 0;
-    for (const item of this.items) if (item.active) count++;
-    return count;
-  }
-
-  clear(onClear?: (item: T) => void): void {
-    for (const item of this.items) {
-      if (item.active && onClear) onClear(item);
-      item.active = false;
-    }
+  each(fn: (it: T) => void): void {
+    for (const it of this.items) if (it.alive) fn(it);
   }
 }

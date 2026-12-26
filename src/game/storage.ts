@@ -1,30 +1,36 @@
+/**
+ * storage.ts — localStorage persistence (high score/progress/settings).
+ * Browser-local storage: doesn't sync across devices, and clearing browser data loses it — state this to the user on delivery.
+ */
+
+const PREFIX = "game.";
+
 export const storage = {
-  get(key: string): string | null {
+  get<T>(key: string, fallback: T): T {
     try {
-      return localStorage.getItem(key);
+      const raw = localStorage.getItem(PREFIX + key);
+      return raw === null ? fallback : (JSON.parse(raw) as T);
     } catch {
-      return null;
+      return fallback;
     }
   },
-  set(key: string, value: string): void {
+  set<T>(key: string, value: T): void {
     try {
-      localStorage.setItem(key, value);
+      localStorage.setItem(PREFIX + key, JSON.stringify(value));
     } catch {
-      // ignore storage quota / private mode errors
+      // fails silently when storage is full/in private mode, without affecting the game
     }
   },
   remove(key: string): void {
     try {
-      localStorage.removeItem(key);
+      localStorage.removeItem(PREFIX + key);
     } catch {
-      // ignore
+      // same as set(): storage unavailable is not a game error
     }
   },
-  highScore(): number {
-    const v = Number(storage.get('fridayRelease.highScore') ?? 0);
-    return Number.isFinite(v) ? v : 0;
-  },
-  setHighScore(v: number): void {
-    storage.set('fridayRelease.highScore', String(Math.floor(v)));
-  },
+};
+
+export const highScore = {
+  get: () => storage.get<number>("highScore", 0),
+  set: (v: number) => storage.set("highScore", v),
 };
