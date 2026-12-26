@@ -126,6 +126,8 @@ interface Enemy {
   kind: number; // 0 null, 1 runner, 2 merge, 3 drone
   x: number;
   z: number;
+  prevX: number;
+  prevZ: number;
   vx: number;
   vz: number;
   lx: number;
@@ -138,6 +140,7 @@ interface Enemy {
   scale: number;
   isMini: boolean;
   angle: number;
+  prevAngle: number;
   state: number; // runner: 0 chase, 1 windup, 2 lunge
   timer: number;
   shootCd: number;
@@ -157,6 +160,8 @@ interface Enemy {
 interface Bullet {
   x: number;
   z: number;
+  prevX: number;
+  prevZ: number;
   vx: number;
   vz: number;
   life: number;
@@ -176,6 +181,8 @@ interface Bullet {
 interface EnemyBullet {
   x: number;
   z: number;
+  prevX: number;
+  prevZ: number;
   vx: number;
   vz: number;
   life: number;
@@ -187,6 +194,8 @@ interface Pickup {
   kind: number; // 0 shard, 1 coffee
   x: number;
   z: number;
+  prevX: number;
+  prevZ: number;
   vx: number;
   vz: number;
   life: number;
@@ -198,6 +207,9 @@ interface Particle {
   x: number;
   y: number;
   z: number;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
   vx: number;
   vy: number;
   vz: number;
@@ -263,6 +275,13 @@ function writeStore(key: string, value: string | number): void {
   } catch {
     /* storage unavailable */
   }
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
 }
 
 function readDifficulty(): DifficultyId {
@@ -354,6 +373,16 @@ export class FridayGame {
   private autoDegraded = false;
   private seedRng = mulberry32(12345);
   private ambientTime = 0;
+  private prevAmbientTime = 0;
+  private renderAlpha = 1;
+  private prevPx = 0;
+  private prevPz = 0;
+  private prevAimAngle = 0;
+  private prevBossX = 0;
+  private prevBossZ = 0;
+  private prevBossAngle = 0;
+  private camBase = new THREE.Vector3();
+  private camBaseReady = false;
   private runTime = 0;
   private hudEmitTimer = 0;
   private bannerTimer = 0;
@@ -612,10 +641,10 @@ export class FridayGame {
 
     // Preallocate pools
     for (let i = 0; i < MAX_ENEMIES; i++) this.enemyPool.push(this.blankEnemy());
-    for (let i = 0; i < MAX_BULLETS; i++) this.bulletPool.push({ x: 0, z: 0, vx: 0, vz: 0, life: 0, damage: 0, radius: 0.45, isRocket: false, fromDrone: false, spin: 0, uid: 0, pierce: 0, splash: 0, ignoreShield: false, style: 0, alive: false });
-    for (let i = 0; i < MAX_ENEMY_BULLETS; i++) this.eBulletPool.push({ x: 0, z: 0, vx: 0, vz: 0, life: 0, damage: 0, alive: false });
-    for (let i = 0; i < MAX_PICKUPS; i++) this.pickupPool.push({ kind: 0, x: 0, z: 0, vx: 0, vz: 0, life: 0, value: 0, alive: false });
-    for (let i = 0; i < MAX_PARTICLES; i++) this.particlePool.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size: 1, r: 1, g: 1, b: 1, alive: false });
+    for (let i = 0; i < MAX_BULLETS; i++) this.bulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, radius: 0.45, isRocket: false, fromDrone: false, spin: 0, uid: 0, pierce: 0, splash: 0, ignoreShield: false, style: 0, alive: false });
+    for (let i = 0; i < MAX_ENEMY_BULLETS; i++) this.eBulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, alive: false });
+    for (let i = 0; i < MAX_PICKUPS; i++) this.pickupPool.push({ kind: 0, x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, value: 0, alive: false });
+    for (let i = 0; i < MAX_PARTICLES; i++) this.particlePool.push({ x: 0, y: 0, z: 0, prevX: 0, prevY: 0, prevZ: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size: 1, r: 1, g: 1, b: 1, alive: false });
     for (let i = 0; i < 24; i++) this.portals.push({ active: false, x: 0, z: 0, kind: 0, timer: 0, duration: 0.95 });
     for (let i = 0; i < 48; i++) this.labels.push({ active: false, x: 0, y: 0, z: 0, text: '', color: '#fff', life: 0, maxLife: 1, size: 18 });
 
@@ -635,8 +664,9 @@ export class FridayGame {
 
     this.loop = new GameLoop({
       update: (dt) => this.update(dt),
-      render: () => this.render(),
+      render: (alpha) => this.render(alpha),
     });
+    this.snapPrevState();
     this.loop.start();
   }
 
@@ -652,8 +682,8 @@ export class FridayGame {
 
   private blankEnemy(): Enemy {
     return {
-      kind: 0, x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 1, hp: 1, maxHp: 1, radius: 1, speed: 4, damage: 10,
-      scale: 1, isMini: false, angle: 0, state: 0, timer: 0, shootCd: 1, freezeTimer: 0,
+      kind: 0, x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, lx: 0, lz: 1, hp: 1, maxHp: 1, radius: 1, speed: 4, damage: 10,
+      scale: 1, isMini: false, angle: 0, prevAngle: 0, state: 0, timer: 0, shootCd: 1, freezeTimer: 0,
       hitFlash: 0, touchCd: 0, orbCd: 0, dashStamp: 0, score: 10, seed: 0, champion: false, lastBulletUid: 0, blockCd: 0, alive: false,
     };
   }
@@ -872,10 +902,13 @@ export class FridayGame {
     this.hotfix = Math.min(100, 35 + cLvl.startHotfixBonus);
     this.px = 0;
     this.pz = 2;
+    this.prevPx = 0;
+    this.prevPz = 2;
     this.pvx = this.pvz = 0;
     this.playerRig.root.visible = true;
     this.playerRig.root.position.set(this.px, 0, this.pz);
     this.aimAngle = 0;
+    this.prevAimAngle = 0;
     this.score = 0;
     this.isNewBest = false;
     this.combo = 0;
@@ -916,6 +949,7 @@ export class FridayGame {
     this.input.reset();
     this.input.clearActions();
     this.clearFocus();
+    this.snapPrevState();
     this.showBanner(`ВОЛНА 1 · 17:55 ПЯТНИЦА`, 'Автоогонь включён — просто двигайся и уворачивайся!', 'lime', 3.4);
     this.hintText = this.isTouchDevice() ? 'Левая половина экрана — джойстик. Кнопки справа — рывок и хотфикс.' : 'WASD / стрелки — движение · ЛКМ — прицельный залп · SPACE — рывок';
     this.emit();
@@ -950,6 +984,7 @@ export class FridayGame {
   backToTitle(): void {
     this.clearWorld();
     this.setupTitleScene();
+    this.snapPrevState();
     this.audio.stopMusic();
     this.stateTransition('title');
     this.hintText = null;
@@ -1086,6 +1121,8 @@ export class FridayGame {
   private setupTitleScene(): void {
     this.px = 4.6;
     this.pz = 1.8;
+    this.prevPx = 4.6;
+    this.prevPz = 1.8;
     this.hp = this.maxHp = DIFFICULTIES[this.difficulty].playerHp;
     this.playerRig.root.visible = true;
     // Ambient wandering bugs (non-hostile on title screen)
@@ -1347,6 +1384,8 @@ export class FridayGame {
     e.kind = kind;
     e.x = x;
     e.z = z;
+    e.prevX = x;
+    e.prevZ = z;
     e.vx = isMini ? (this.rand() - 0.5) * 10 : 0;
     e.vz = isMini ? (this.rand() - 0.5) * 10 : 0;
     e.lx = 0;
@@ -1361,6 +1400,7 @@ export class FridayGame {
     e.speed = ((baseSpds[kind] ?? 4) + this.wave * 0.11) * diff.speedMul * (isMini ? 1.38 : 1);
     e.damage = (baseDmgs[kind] ?? 12) * diff.dmgMul * (isMini ? 0.7 : 1) * (e.champion ? 1.2 : 1);
     e.angle = Math.atan2(this.px - x, this.pz - z);
+    e.prevAngle = e.angle;
     e.state = this._state === 'title' ? 99 : 0;
     e.timer = kind === K_ROOTKIT ? 3.6 + this.rand() * 2.2 : kind === K_RUNNER ? 1.0 + this.rand() * 1.5 : 0;
     e.shootCd = 1.2 + this.rand() * 1.2;
@@ -1471,10 +1511,13 @@ export class FridayGame {
       this.bossX = Math.sin(a) * 16;
       this.bossZ = Math.cos(a) * 16;
     }
+    this.prevBossX = this.bossX;
+    this.prevBossZ = this.bossZ;
     this.bossState = 'idle';
     this.bossCd = 2.2;
     this.bossAttackIdx = 0;
     this.bossAngle = Math.atan2(this.px - this.bossX, this.pz - this.bossZ);
+    this.prevBossAngle = this.bossAngle;
     this.bossHitFlash = 0;
     this.bossFreeze = 0;
     this.bossRig.root.visible = true;
@@ -1523,6 +1566,8 @@ export class FridayGame {
     if (!b) return;
     b.x = x;
     b.z = z;
+    b.prevX = x;
+    b.prevZ = z;
     b.vx = Math.sin(angle) * speed;
     b.vz = Math.cos(angle) * speed;
     b.life = lifeOverride > 0 ? lifeOverride : isRocket ? 1.8 : 1.35;
@@ -1561,6 +1606,8 @@ export class FridayGame {
     if (!b) return;
     b.x = x;
     b.z = z;
+    b.prevX = x;
+    b.prevZ = z;
     b.vx = vx;
     b.vz = vz;
     b.life = 5.5;
@@ -1586,6 +1633,8 @@ export class FridayGame {
     const a = this.rand() * Math.PI * 2;
     p.x = x;
     p.z = z;
+    p.prevX = x;
+    p.prevZ = z;
     p.vx = Math.sin(a) * 4;
     p.vz = Math.cos(a) * 4;
     p.life = kind === 1 ? 24 : 15;
@@ -1618,6 +1667,9 @@ export class FridayGame {
       p.x = x;
       p.y = y + (this.rand() - 0.5) * 0.5;
       p.z = z;
+      p.prevX = p.x;
+      p.prevY = p.y;
+      p.prevZ = p.z;
       p.vx = Math.cos(a) * sp;
       p.vz = Math.sin(a) * sp;
       p.vy = 3 + this.rand() * power * 0.75;
@@ -1893,8 +1945,56 @@ export class FridayGame {
 
   // ───────────────────────── Fixed-step simulation ─────────────────────────
 
+  private mix(prev: number, curr: number): number {
+    return prev + (curr - prev) * this.renderAlpha;
+  }
+
+  private capturePrevState(): void {
+    this.prevPx = this.px;
+    this.prevPz = this.pz;
+    this.prevAimAngle = this.aimAngle;
+    this.prevAmbientTime = this.ambientTime;
+    this.prevBossX = this.bossX;
+    this.prevBossZ = this.bossZ;
+    this.prevBossAngle = this.bossAngle;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      e.prevX = e.x;
+      e.prevZ = e.z;
+      e.prevAngle = e.angle;
+    }
+    for (let i = 0; i < this.bullets.length; i++) {
+      const b = this.bullets[i];
+      b.prevX = b.x;
+      b.prevZ = b.z;
+    }
+    for (let i = 0; i < this.eBullets.length; i++) {
+      const b = this.eBullets[i];
+      b.prevX = b.x;
+      b.prevZ = b.z;
+    }
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i];
+      p.prevX = p.x;
+      p.prevZ = p.z;
+    }
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      p.prevX = p.x;
+      p.prevY = p.y;
+      p.prevZ = p.z;
+    }
+  }
+
+  private snapPrevState(): void {
+    this.capturePrevState();
+    this.renderAlpha = 1;
+  }
+
   private update(dt: number): void {
     if (this.disposed) return;
+    this.capturePrevState();
+    this.shake = Math.max(0, this.shake - dt * 2.4);
 
     if (this._state !== 'paused' && this.bannerTimer > 0) {
       this.bannerTimer = Math.max(0, this.bannerTimer - dt);
@@ -2007,7 +2107,6 @@ export class FridayGame {
     this.fireCd -= dt;
     this.gunRecoil = Math.max(0, this.gunRecoil - dt * 10);
     this.hurtFlash = Math.max(0, this.hurtFlash - dt);
-    this.shake = Math.max(0, this.shake - dt * 2.4);
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) this.combo = 0;
@@ -2049,7 +2148,6 @@ export class FridayGame {
     this.updateParticles(dt);
     this.updateLabels(dt);
     this.updateShockwaves(dt);
-    updateEnvironment(this.env, this.ambientTime);
 
     this.audio.setIntensity(Math.min(1, 0.18 + this.combo * 0.012 + this.wave * 0.045), this.bossActive);
   }
@@ -2071,7 +2169,6 @@ export class FridayGame {
       e.angle = Math.atan2(e.vx, e.vz);
     }
     this.aimAngle = t * 0.7;
-    updateEnvironment(this.env, t);
   }
 
   private updatePlayer(dt: number): void {
@@ -2606,6 +2703,8 @@ export class FridayGame {
               this.spawnBurst(e.x, 1.5, e.z, 14, 0xc084fc, 9);
               e.x = e.lx;
               e.z = e.lz;
+              e.prevX = e.x;
+              e.prevZ = e.z;
               this.spawnBurst(e.x, 1.5, e.z, 14, 0x33e6dc, 9);
               e.state = 0;
               e.timer = Math.max(3.4, 6.2 - this.wave * 0.08) + this.rand() * 1.6;
@@ -2958,8 +3057,9 @@ export class FridayGame {
 
   private lastRenderNow = performance.now();
 
-  private render(): void {
+  private render(alpha = 1): void {
     if (this.disposed) return;
+    this.renderAlpha = Math.max(0, Math.min(1, alpha));
     const now = performance.now();
     const realDt = Math.min(0.1, Math.max(0.001, (now - this.lastRenderNow) / 1000));
     this.lastRenderNow = now;
@@ -2982,9 +3082,7 @@ export class FridayGame {
       }
     }
 
-    if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') {
-      updateEnvironment(this.env, now / 1000);
-    }
+    updateEnvironment(this.env, this.mix(this.prevAmbientTime, this.ambientTime));
 
     this.syncSceneMeshes(realDt);
     this.renderer.render(this.scene, this.camera);
@@ -2994,11 +3092,16 @@ export class FridayGame {
   }
 
   private syncSceneMeshes(realDt: number): void {
-    const t = this.ambientTime;
-    const now = performance.now();
+    const t = this.mix(this.prevAmbientTime, this.ambientTime);
+    const visPx = this.mix(this.prevPx, this.px);
+    const visPz = this.mix(this.prevPz, this.pz);
+    const visAim = lerpAngle(this.prevAimAngle, this.aimAngle, this.renderAlpha);
+    const visBossX = this.mix(this.prevBossX, this.bossX);
+    const visBossZ = this.mix(this.prevBossZ, this.bossZ);
+    const visBossAngle = lerpAngle(this.prevBossAngle, this.bossAngle, this.renderAlpha);
     // Player rig pose
-    this.playerRig.root.position.set(this.px, 0, this.pz);
-    this.playerRig.root.rotation.y = this.aimAngle;
+    this.playerRig.root.position.set(visPx, 0, visPz);
+    this.playerRig.root.rotation.y = visAim;
     const bob = Math.sin(t * 7) * 0.09;
     this.playerRig.body.position.y = bob + (this.dashTimer > 0 ? 0.2 : 0);
     const targetTiltZ = Math.max(-0.28, Math.min(0.28, -this.pvx * 0.02));
@@ -3015,7 +3118,7 @@ export class FridayGame {
       if (i < duckLvl && this._state !== 'gameover') {
         m.visible = true;
         const a = t * 3.6 + (i / duckLvl) * Math.PI * 2;
-        m.position.set(this.px + Math.sin(a) * 3.3, 1.05 + Math.sin(t * 10 + i) * 0.12, this.pz + Math.cos(a) * 3.3);
+        m.position.set(visPx + Math.sin(a) * 3.3, 1.05 + Math.sin(t * 10 + i) * 0.12, visPz + Math.cos(a) * 3.3);
         m.rotation.y = Math.atan2(Math.cos(a), -Math.sin(a));
       } else m.visible = false;
     }
@@ -3027,7 +3130,7 @@ export class FridayGame {
       if (i < droneLvl && this._state !== 'gameover') {
         m.visible = true;
         const a = -t * 2.4 + (i / droneLvl) * Math.PI * 2;
-        m.position.set(this.px + Math.sin(a) * 2.5, 2.45 + Math.sin(t * 8 + i) * 0.14, this.pz + Math.cos(a) * 2.5);
+        m.position.set(visPx + Math.sin(a) * 2.5, 2.45 + Math.sin(t * 8 + i) * 0.14, visPz + Math.cos(a) * 2.5);
         m.rotation.y = t * 2;
       } else m.visible = false;
     }
@@ -3044,8 +3147,8 @@ export class FridayGame {
       const hover = k === K_DRONE || k === K_ROOTKIT ? 0.3 + Math.sin(t * 5 + e.seed) * 0.18 : Math.abs(Math.sin(t * 9 + e.seed)) * 0.14;
       const sq = e.hitFlash > 0 ? e.hitFlash * 4 : 0;
       const lungeStretch = e.kind === K_RUNNER && e.state === 2 ? 0.25 : 0;
-      this.dummy.position.set(e.x, hover, e.z);
-      this.dummy.rotation.set(e.kind === K_RUNNER && e.state === 1 ? -0.2 : 0, e.angle, k === K_MERGE ? Math.sin(t * 3 + e.seed) * 0.12 : 0);
+      this.dummy.position.set(this.mix(e.prevX, e.x), hover, this.mix(e.prevZ, e.z));
+      this.dummy.rotation.set(e.kind === K_RUNNER && e.state === 1 ? -0.2 : 0, lerpAngle(e.prevAngle, e.angle, this.renderAlpha), k === K_MERGE ? Math.sin(t * 3 + e.seed) * 0.12 : 0);
       this.dummy.scale.set(e.scale * (1 + sq * 0.5), e.scale * (1 - sq * 0.5), e.scale * (1 + lungeStretch));
       this.dummy.updateMatrix();
       mesh.setMatrixAt(idx, this.dummy.matrix);
@@ -3077,8 +3180,8 @@ export class FridayGame {
     // Boss rig
     if (this.bossActive) {
       this.bossRig.root.visible = true;
-      this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
-      this.bossRig.body.rotation.y = this.bossAngle;
+      this.bossRig.root.position.set(visBossX, 0, visBossZ);
+      this.bossRig.body.rotation.y = visBossAngle;
       const stomp = Math.sin(t * 8);
       this.bossRig.legs[0].position.y = 0.7 + Math.max(0, stomp) * 0.28;
       this.bossRig.legs[1].position.y = 0.7 + Math.max(0, -stomp) * 0.28;
@@ -3098,7 +3201,7 @@ export class FridayGame {
     let obc = 0;
     for (let i = 0; i < this.bullets.length; i++) {
       const b = this.bullets[i];
-      this.dummy.position.set(b.x, b.style === 3 ? 1.25 : 1.05, b.z);
+      this.dummy.position.set(this.mix(b.prevX, b.x), b.style === 3 ? 1.25 : 1.05, this.mix(b.prevZ, b.z));
       if (b.style === 1 || b.style === 4) {
         this.dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0);
         if (b.style === 4) {
@@ -3157,7 +3260,7 @@ export class FridayGame {
     let ebc = 0;
     for (let i = 0; i < this.eBullets.length; i++) {
       const b = this.eBullets[i];
-      this.dummy.position.set(b.x, 1.05, b.z);
+      this.dummy.position.set(this.mix(b.prevX, b.x), 1.05, this.mix(b.prevZ, b.z));
       this.dummy.rotation.set(t * 8, t * 6 + i, 0);
       this.dummy.scale.setScalar(1 + Math.sin(t * 16 + i) * 0.12);
       this.dummy.updateMatrix();
@@ -3172,7 +3275,7 @@ export class FridayGame {
     for (let i = 0; i < this.pickups.length; i++) {
       const p = this.pickups[i];
       const blink = p.life < 3 && Math.floor(t * 10) % 2 === 0 ? 0.5 : 1;
-      this.dummy.position.set(p.x, 0.8 + Math.sin(t * 5 + i) * 0.22, p.z);
+      this.dummy.position.set(this.mix(p.prevX, p.x), 0.8 + Math.sin(t * 5 + i) * 0.22, this.mix(p.prevZ, p.z));
       this.dummy.rotation.set(0, t * 4 + i, 0);
       this.dummy.scale.setScalar(blink * (p.kind === 1 ? 1.25 : 1));
       this.dummy.updateMatrix();
@@ -3195,9 +3298,9 @@ export class FridayGame {
       this.dummy.updateMatrix();
       this.shadowMesh.setMatrixAt(shc++, this.dummy.matrix);
     };
-    if (this.playerRig.root.visible) putShadow(this.px, this.pz, 1.15);
-    for (let i = 0; i < this.enemies.length; i++) putShadow(this.enemies[i].x, this.enemies[i].z, this.enemies[i].scale * 1.1);
-    if (this.bossActive) putShadow(this.bossX, this.bossZ, 2.8);
+    if (this.playerRig.root.visible) putShadow(visPx, visPz, 1.15);
+    for (let i = 0; i < this.enemies.length; i++) putShadow(this.mix(this.enemies[i].prevX, this.enemies[i].x), this.mix(this.enemies[i].prevZ, this.enemies[i].z), this.enemies[i].scale * 1.1);
+    if (this.bossActive) putShadow(visBossX, visBossZ, 2.8);
     this.shadowMesh.count = shc;
     this.shadowMesh.instanceMatrix.needsUpdate = true;
 
@@ -3206,7 +3309,7 @@ export class FridayGame {
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
       const lifeK = Math.max(0.05, p.life / p.maxLife);
-      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.position.set(this.mix(p.prevX, p.x), this.mix(p.prevY, p.y), this.mix(p.prevZ, p.z));
       this.dummy.rotation.set(t * 12 + i, t * 9, 0);
       this.dummy.scale.setScalar(p.size * lifeK);
       this.dummy.updateMatrix();
@@ -3249,7 +3352,7 @@ export class FridayGame {
     for (let i = 0; i < this.enemies.length && lc < 15; i++) {
       const e = this.enemies[i];
       if (e.kind === K_RUNNER && e.state === 1) {
-        this.dummy.position.set(e.x, 0.05, e.z);
+        this.dummy.position.set(this.mix(e.prevX, e.x), 0.05, this.mix(e.prevZ, e.z));
         this.dummy.rotation.set(0, Math.atan2(e.lx, e.lz), 0);
         this.dummy.scale.set(1.5, 1, 13);
         this.dummy.updateMatrix();
@@ -3257,7 +3360,7 @@ export class FridayGame {
       }
     }
     if (this.bossActive && this.bossState === 'windupCharge' && lc < 16) {
-      this.dummy.position.set(this.bossX, 0.06, this.bossZ);
+      this.dummy.position.set(visBossX, 0.06, visBossZ);
       this.dummy.rotation.set(0, Math.atan2(this.bossChargeX, this.bossChargeZ), 0);
       this.dummy.scale.set(3.8, 1, 21);
       this.dummy.updateMatrix();
@@ -3307,9 +3410,11 @@ export class FridayGame {
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (e.kind === K_BOMB && e.state === 1) {
-        putHazard(e.x, e.z, 5.6, 0xff2e4c, 1);
+        const hx = this.mix(e.prevX, e.x);
+        const hz = this.mix(e.prevZ, e.z);
+        putHazard(hx, hz, 5.6, 0xff2e4c, 1);
         const p = 1 - Math.max(0, e.timer) / 2.65;
-        putHazard(e.x, e.z, 5.6 * (0.2 + p * 0.8), 0xff6b7a, 1);
+        putHazard(hx, hz, 5.6 * (0.2 + p * 0.8), 0xff6b7a, 1);
       } else if (e.kind === K_ROOTKIT && e.state === 1) {
         putHazard(e.lx, e.lz, 2.3, 0xc084fc, 1);
       }
@@ -3335,32 +3440,39 @@ export class FridayGame {
 
     if (this._state === 'title') {
       const narrow = aspect < 1;
-      camX = this.px + (narrow ? 5.5 : 10.5) + Math.sin(t * 0.2) * 1.2;
+      camX = visPx + (narrow ? 5.5 : 10.5) + Math.sin(t * 0.2) * 1.2;
       camY = narrow ? 17.5 : 11.5;
-      camZ = this.pz + (narrow ? 21.5 : 14.5);
-      lookX = narrow ? this.px + 0.5 : this.px - 5.5;
+      camZ = visPz + (narrow ? 21.5 : 14.5);
+      lookX = narrow ? visPx + 0.5 : visPx - 5.5;
       lookY = narrow ? 0.4 : 1.2;
-      lookZ = narrow ? this.pz + 8.5 : this.pz - 1.5;
+      lookZ = narrow ? visPz + 8.5 : visPz - 1.5;
     } else {
       const scale = aspect < 1 ? 1 + (1 - aspect) * 1.05 : aspect > 2 ? 0.92 : 1;
       const pullBack = this._state === 'gameover' || this._state === 'victory' ? 5 : 0;
-      lookX = this.px + Math.sin(this.aimAngle) * 1.5;
-      lookZ = this.pz + Math.cos(this.aimAngle) * 1.5 - 1.2;
+      lookX = visPx + Math.sin(visAim) * 1.5;
+      lookZ = visPz + Math.cos(visAim) * 1.5 - 1.2;
       lookY = 0.6;
       camX = lookX;
       camY = 23.5 * scale + pullBack;
       camZ = lookZ + 18.2 * scale + pullBack * 0.7;
     }
 
-    const follow = this._state === 'title' ? 1 : Math.min(1, realDt * 8);
-    this.camera.position.x += (camX - this.camera.position.x) * follow;
-    this.camera.position.y += (camY - this.camera.position.y) * follow;
-    this.camera.position.z += (camZ - this.camera.position.z) * follow;
-    if (this.shake > 0) {
+    if (!this.camBaseReady) {
+      this.camBase.copy(this.camera.position);
+      this.camBaseReady = true;
+    }
+    const follow = this._state === 'title' ? 1 : 1 - Math.exp(-8 * realDt);
+    if (this._state !== 'paused') {
+      this.camBase.x += (camX - this.camBase.x) * follow;
+      this.camBase.y += (camY - this.camBase.y) * follow;
+      this.camBase.z += (camZ - this.camBase.z) * follow;
+    }
+    this.camera.position.copy(this.camBase);
+    if (this.shake > 0 && this._state !== 'paused') {
       const s = this.shake * 0.6;
-      this.camera.position.x += Math.sin(now * 0.061) * s;
-      this.camera.position.y += Math.cos(now * 0.073) * s * 0.7;
-      this.camera.position.z += Math.sin(now * 0.089) * s;
+      this.camera.position.x += Math.sin(t * 61) * s;
+      this.camera.position.y += Math.cos(t * 73) * s * 0.7;
+      this.camera.position.z += Math.sin(t * 89) * s;
     }
     this.camera.lookAt(lookX, lookY, lookZ);
   }
@@ -3395,7 +3507,7 @@ export class FridayGame {
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
         if (e.kind !== K_BOMB || e.state !== 1) continue;
-        this.tmpVec.set(e.x, 3.5, e.z).project(this.camera);
+        this.tmpVec.set(this.mix(e.prevX, e.x), 3.5, this.mix(e.prevZ, e.z)).project(this.camera);
         if (this.tmpVec.z < -1 || this.tmpVec.z > 1) continue;
         const sx = (this.tmpVec.x * 0.5 + 0.5) * w;
         const sy = (-this.tmpVec.y * 0.5 + 0.5) * h;
