@@ -935,7 +935,7 @@ export class FridayGame {
     this.pendingBanners = [];
     for (const b of this.pendingBombBlasts) b.x = 0;
     this.pendingBombBlasts.length = 0;
-    this.career.data.totalRuns++;
+    this.career.bump('totalRuns');
     this.career.save();
     this.syncGunAccent();
     this.endless = false;
@@ -1137,7 +1137,7 @@ export class FridayGame {
   }
 
   private prepareWave(): void {
-    this.career.data.bestWaveEver = Math.max(this.career.data.bestWaveEver, this.wave);
+    this.career.noteMax('bestWaveEver', this.wave);
     this.checkCareerMerits();
     this.ventSpawnTimer = Math.max(5.5, 9.5 - this.wave * 0.25);
     this.killsInWave = 0;
@@ -1252,7 +1252,7 @@ export class FridayGame {
     this.score += Math.round(5000 * DIFFICULTIES[this.difficulty].scoreMul);
     if (!this.winCountedRun) {
       this.winCountedRun = true;
-      this.career.data.totalWins++;
+      this.career.bump('totalWins');
     }
     this.awardXp(400);
     this.saveRecords();
@@ -1293,8 +1293,8 @@ export class FridayGame {
       this.bestWave = this.wave;
       writeStore('bestWave', this.bestWave);
     }
-    this.career.data.maxScoreEver = Math.max(this.career.data.maxScoreEver, s);
-    this.career.data.bestWaveEver = Math.max(this.career.data.bestWaveEver, this.wave);
+    this.career.noteMax('maxScoreEver', s);
+    this.career.noteMax('bestWaveEver', this.wave);
     this.career.save();
     this.checkCareerMerits();
   }
@@ -1362,8 +1362,7 @@ export class FridayGame {
   }
 
   private announceNewThreat(key: string, title: string, sub: string, tone: 'coral' | 'cyan' | 'lime' = 'coral'): void {
-    if (this.career.data.seenThreats.includes(key)) return;
-    this.career.data.seenThreats.push(key);
+    if (!this.career.markThreatSeen(key)) return;
     this.career.save();
     this.pendingBanners.push({ title, sub, tone });
   }
@@ -1537,7 +1536,7 @@ export class FridayGame {
       this.bossActive = false;
       this.bossRig.root.visible = false;
       this.killsTotal++;
-      this.career.data.bossesKilled++;
+      this.career.bump('bossesKilled');
       this.awardXp(140);
       const points = Math.round(1200 * DIFFICULTIES[this.difficulty].scoreMul);
       this.score += points;
@@ -1745,7 +1744,7 @@ export class FridayGame {
     }
     this.dashDirX = dx;
     this.dashDirZ = dz;
-    this.career.data.dashesUsed++;
+    this.career.bump('dashesUsed');
     this.audio.sfx('dash');
     this.spawnBurst(this.px, 0.8, this.pz, 12, 0x33e6dc, 8);
     this.emitSoon();
@@ -1757,7 +1756,7 @@ export class FridayGame {
       return;
     }
     this.hotfix = 0;
-    this.career.data.hotfixesUsed++;
+    this.career.bump('hotfixesUsed');
     this.awardXp(8);
     this.hitStop = 0.1;
     this.shake = Math.max(this.shake, 0.95);
@@ -1836,10 +1835,10 @@ export class FridayGame {
 
     this.killsTotal++;
     this.killsInWave++;
-    this.career.data.totalKills++;
+    this.career.bump('totalKills');
     this.combo++;
     this.comboTimer = 3.6;
-    if (this.combo > this.career.data.bestCombo) this.career.data.bestCombo = this.combo;
+    this.career.noteMax('bestCombo', this.combo);
     const baseXp = kind === K_MERGE ? 7 : kind === K_DRONE ? 5 : kind === K_SHIELD ? 9 : kind === K_ROOTKIT ? 8 : kind === K_BOMB ? 6 : 4;
     this.awardXp((isMini ? 1 : baseXp) + (wasChampion ? 14 : 0));
     if (this.combo > this.maxCombo) this.maxCombo = this.combo;
@@ -3001,7 +3000,7 @@ export class FridayGame {
         } else {
           this.hp = Math.min(this.maxHp, this.hp + 20);
           this.hotfix = Math.min(100, this.hotfix + 22);
-          this.career.data.coffeesUsed++;
+          this.career.bump('coffeesUsed');
           this.audio.sfx('coffee');
           this.addLabel(this.px + (this.rand() - 0.5) * 3.2, 4.1 + this.rand() * 0.9, this.pz, 'КОФЕ +20 HP!', '#ffa928', 17);
           this.spawnBurst(p.x, 1.2, p.z, 12, 0xffa928, 8);

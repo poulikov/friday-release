@@ -315,6 +315,26 @@ export interface CareerView {
 
 const STORAGE_KEY = 'fridayRelease.career.v1';
 
+const WEAPON_IDS = new Set<string>(WEAPONS.map((w) => w.id));
+const MERIT_IDS = new Set<string>(MERITS.map((m) => m.id));
+const THREAT_IDS = new Set<string>(['k4', 'k5', 'k6', 'vent']);
+
+const MAX_XP = 1_000_000_000_000;
+const MAX_COUNTER = 1_000_000_000;
+const MAX_WAVE = 1_000_000;
+const MAX_SCORE = 1_000_000_000_000;
+
+export type CareerCounter =
+  | 'totalKills'
+  | 'totalRuns'
+  | 'totalWins'
+  | 'bossesKilled'
+  | 'hotfixesUsed'
+  | 'dashesUsed'
+  | 'coffeesUsed';
+
+export type CareerBest = 'bestCombo' | 'bestWaveEver' | 'maxScoreEver';
+
 function defaultCareer(): CareerData {
   return {
     version: 1,
@@ -334,6 +354,82 @@ function defaultCareer(): CareerData {
     claimedMerits: [],
     seenThreats: [],
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Accept only finite numbers; reject strings, null, NaN, Infinity, booleans and negatives. */
+function sanitizeNonNegInt(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const n = Math.floor(value);
+  if (n < min) return fallback;
+  return n > max ? max : n;
+}
+
+function sanitizeIdList<T extends string>(value: unknown, allowed: Set<string>): T[] {
+  if (!Array.isArray(value)) return [];
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item === 'string' && allowed.has(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item as T);
+    }
+  }
+  return out;
+}
+
+function isWeaponId(value: unknown): value is WeaponId {
+  return typeof value === 'string' && WEAPON_IDS.has(value);
+}
+
+/** Rebuild a version-1 career object with every field validated and normalized. */
+export function sanitizeCareer(input: unknown): CareerData {
+  const base = defaultCareer();
+  if (!isRecord(input) || input.version !== 1) return base;
+
+  const data: CareerData = {
+    version: 1,
+    totalXp: sanitizeNonNegInt(input.totalXp, base.totalXp, 0, MAX_XP),
+    totalKills: sanitizeNonNegInt(input.totalKills, base.totalKills, 0, MAX_COUNTER),
+    totalRuns: sanitizeNonNegInt(input.totalRuns, base.totalRuns, 0, MAX_COUNTER),
+    totalWins: sanitizeNonNegInt(input.totalWins, base.totalWins, 0, MAX_COUNTER),
+    bossesKilled: sanitizeNonNegInt(input.bossesKilled, base.bossesKilled, 0, MAX_COUNTER),
+    bestCombo: sanitizeNonNegInt(input.bestCombo, base.bestCombo, 0, MAX_COUNTER),
+    bestWaveEver: sanitizeNonNegInt(input.bestWaveEver, base.bestWaveEver, 1, MAX_WAVE),
+    maxScoreEver: sanitizeNonNegInt(input.maxScoreEver, base.maxScoreEver, 0, MAX_SCORE),
+    hotfixesUsed: sanitizeNonNegInt(input.hotfixesUsed, base.hotfixesUsed, 0, MAX_COUNTER),
+    dashesUsed: sanitizeNonNegInt(input.dashesUsed, base.dashesUsed, 0, MAX_COUNTER),
+    coffeesUsed: sanitizeNonNegInt(input.coffeesUsed, base.coffeesUsed, 0, MAX_COUNTER),
+    equippedWeapon: 'macro',
+    unlockedWeapons: sanitizeIdList<WeaponId>(input.unlockedWeapons, WEAPON_IDS),
+    claimedMerits: sanitizeIdList<string>(input.claimedMerits, MERIT_IDS),
+    seenThreats: sanitizeIdList<string>(input.seenThreats, THREAT_IDS),
+  };
+
+  if (!data.unlockedWeapons.includes('macro')) data.unlockedWeapons.unshift('macro');
+
+  // Re-derive unlocked weapons from completed merits in case of a partial write.
+  for (const m of MERITS) {
+    if (m.unlockWeapon && m.valueOf(data) >= m.target && !data.unlockedWeapons.includes(m.unlockWeapon)) {
+      data.unlockedWeapons.push(m.unlockWeapon);
+    }
+  }
+
+  if (isWeaponId(input.equippedWeapon) && data.unlockedWeapons.includes(input.equippedWeapon)) {
+    data.equippedWeapon = input.equippedWeapon;
+  }
+  return data;
+}
+
+function persistCareer(data: CareerData): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    /* storage unavailable — session still works */
+  }
 }
 
 export function xpForNextLevel(level: number): number {
@@ -360,41 +456,50 @@ export class CareerStore {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultCareer();
-      const parsed = JSON.parse(raw) as Partial<CareerData>;
-      if (parsed.version !== 1) return defaultCareer();
-      const base = defaultCareer();
-      const merged: CareerData = { ...base, ...parsed, version: 1 };
-      if (!Array.isArray(merged.unlockedWeapons)) merged.unlockedWeapons = ['macro'];
-      if (!merged.unlockedWeapons.includes('macro')) merged.unlockedWeapons.push('macro');
-      if (!Array.isArray(merged.claimedMerits)) merged.claimedMerits = [];
-      if (!Array.isArray(merged.seenThreats)) merged.seenThreats = [];
-      // Re-derive unlocked weapons from completed merits in case of partial write
-      for (const m of MERITS) {
-        if (m.unlockWeapon && m.valueOf(merged) >= m.target && !merged.unlockedWeapons.includes(m.unlockWeapon)) {
-          merged.unlockedWeapons.push(m.unlockWeapon);
-        }
-      }
-      if (!this.isWeaponUnlocked(merged.equippedWeapon, merged)) merged.equippedWeapon = 'macro';
-      return merged;
+      const parsed: unknown = JSON.parse(raw);
+      // Unknown future versions stay untouched so a later build can still read them.
+      if (!isRecord(parsed) || parsed.version !== 1) return defaultCareer();
+      const sanitized = sanitizeCareer(parsed);
+      if (JSON.stringify(sanitized) !== raw) persistCareer(sanitized);
+      return sanitized;
     } catch {
       return defaultCareer();
     }
   }
 
   save(): void {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
-    } catch {
-      /* storage unavailable — session still works */
-    }
+    this.data = sanitizeCareer(this.data);
+    persistCareer(this.data);
   }
 
   private isWeaponUnlocked(id: WeaponId, data = this.data): boolean {
     return data.unlockedWeapons.includes(id) || id === 'macro';
   }
 
+  bump(stat: CareerCounter): void {
+    const current = sanitizeNonNegInt(this.data[stat], 0, 0, MAX_COUNTER);
+    this.data[stat] = Math.min(MAX_COUNTER, current + 1);
+  }
+
+  noteMax(stat: CareerBest, value: number): void {
+    const min = stat === 'bestWaveEver' ? 1 : 0;
+    const max = stat === 'maxScoreEver' ? MAX_SCORE : stat === 'bestWaveEver' ? MAX_WAVE : MAX_COUNTER;
+    const fallback = stat === 'bestWaveEver' ? 1 : 0;
+    const current = sanitizeNonNegInt(this.data[stat], fallback, min, max);
+    const next = sanitizeNonNegInt(value, current, min, max);
+    this.data[stat] = Math.max(current, next);
+  }
+
+  markThreatSeen(key: string): boolean {
+    if (!THREAT_IDS.has(key)) return false;
+    if (!Array.isArray(this.data.seenThreats)) this.data.seenThreats = [];
+    if (this.data.seenThreats.includes(key)) return false;
+    this.data.seenThreats.push(key);
+    return true;
+  }
+
   levelInfo(): { level: number; rank: string; xpInto: number; xpNeeded: number; damageBonusPct: number; startHotfixBonus: number } {
-    let rem = Math.max(0, this.data.totalXp);
+    let rem = sanitizeNonNegInt(this.data.totalXp, 0, 0, MAX_XP);
     let lvl = 1;
     while (rem >= xpForNextLevel(lvl) && lvl < 99) {
       rem -= xpForNextLevel(lvl);
@@ -432,7 +537,9 @@ export class CareerStore {
 
   addXp(amount: number): { leveledUp: boolean; newLevel: number } {
     const before = this.levelInfo().level;
-    this.data.totalXp += Math.max(0, Math.round(amount));
+    const add = typeof amount === 'number' && Number.isFinite(amount) ? Math.max(0, Math.round(amount)) : 0;
+    const current = sanitizeNonNegInt(this.data.totalXp, 0, 0, MAX_XP);
+    this.data.totalXp = Math.min(MAX_XP, current + add);
     const after = this.levelInfo().level;
     return { leveledUp: after > before, newLevel: after };
   }
@@ -441,6 +548,8 @@ export class CareerStore {
     const unlockedMerits: MeritSpec[] = [];
     const newWeapons: WeaponId[] = [];
     let levelsGained = 0;
+    if (!Array.isArray(this.data.claimedMerits)) this.data.claimedMerits = [];
+    if (!Array.isArray(this.data.unlockedWeapons)) this.data.unlockedWeapons = ['macro'];
     for (const m of MERITS) {
       if (this.data.claimedMerits.includes(m.id)) continue;
       if (m.valueOf(this.data) >= m.target) {
