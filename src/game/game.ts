@@ -571,7 +571,7 @@ export class FridayGame {
     this.coffeeMesh = this.makeInstanced(
       buildCoffeeGeometry(),
       new THREE.MeshBasicMaterial({ vertexColors: true }),
-      24,
+      MAX_PICKUPS,
     );
 
     this.particleMesh = this.makeInstanced(
@@ -3283,7 +3283,7 @@ export class FridayGame {
       this.dummy.scale.setScalar(blink * (p.kind === 1 ? 1.25 : 1));
       this.dummy.updateMatrix();
       if (p.kind === 0) this.shardMesh.setMatrixAt(sc++, this.dummy.matrix);
-      else if (cc < 24) this.coffeeMesh.setMatrixAt(cc++, this.dummy.matrix);
+      else this.coffeeMesh.setMatrixAt(cc++, this.dummy.matrix);
     }
     this.shardMesh.count = sc;
     this.coffeeMesh.count = cc;
