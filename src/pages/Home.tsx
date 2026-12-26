@@ -1,0 +1,810 @@
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  Award,
+  Bot,
+  Bomb,
+  ChevronLeft,
+  ChevronRight,
+  Coffee,
+  Crosshair,
+  Flame,
+  Footprints,
+  Gauge,
+  Hammer,
+  HelpCircle,
+  Infinity as InfinityIcon,
+  Keyboard,
+  Lock,
+  Magnet,
+  Pause,
+  Play,
+  RotateCcw,
+  Rocket,
+  Shield,
+  Snowflake,
+  Sparkles,
+  Swords,
+  Terminal,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Wind,
+  Zap,
+} from 'lucide-react';
+import { getGame, startGame, stopGame } from '@/game/boot';
+import type { HudSnapshot, ScreenState } from '@/game/game';
+import { WEAPONS, weaponUnlockProgress, type WeaponId, type WeaponSpec } from '@/game/career';
+import { DIFFICULTIES, type DifficultyId, type UpgradeSpec } from '@/game/config';
+
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function UpgradeIcon({ name }: { name: string }) {
+  switch (name) {
+    case 'keys':
+      return <Keyboard size={30} strokeWidth={2.2} />;
+    case 'zap':
+      return <Zap size={30} strokeWidth={2.2} />;
+    case 'hammer':
+      return <Hammer size={30} strokeWidth={2.2} />;
+    case 'coffee':
+      return <Coffee size={30} strokeWidth={2.2} />;
+    case 'bot':
+      return <Bot size={30} strokeWidth={2.2} />;
+    case 'snow':
+      return <Snowflake size={30} strokeWidth={2.2} />;
+    case 'rocket':
+      return <Rocket size={30} strokeWidth={2.2} />;
+    case 'magnet':
+      return <Magnet size={30} strokeWidth={2.2} />;
+    case 'wind':
+      return <Wind size={30} strokeWidth={2.2} />;
+    case 'shield':
+      return <Shield size={30} strokeWidth={2.2} />;
+    case 'boot':
+      return <Footprints size={30} strokeWidth={2.2} />;
+    default:
+      return (
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M7 20c0-4 3-7 8-7h1c0-4 2-7 6-7 3 0 5 2 5 5l3 2-3 2c-1 5-4 10-11 10-6 0-9-2-9-5Z" fill="currentColor" />
+          <circle cx="22" cy="11" r="1.6" fill="#0b1524" />
+        </svg>
+      );
+  }
+}
+
+function WeaponGlyph({ id, size = 24 }: { id: WeaponId; size?: number }) {
+  switch (id) {
+    case 'macro':
+      return <Keyboard size={size} />;
+    case 'laser':
+      return <Crosshair size={size} />;
+    case 'plasma':
+      return <Flame size={size} />;
+    case 'void':
+      return <Bomb size={size} />;
+    case 'rail':
+      return <Zap size={size} />;
+  }
+}
+
+function statCards(snap: HudSnapshot) {
+  return [
+    { label: 'Счёт', value: snap.score.toLocaleString('ru-RU'), accent: 'lime' },
+    { label: 'Волна', value: String(snap.wave), accent: 'cyan' },
+    { label: 'Багов закрыто', value: String(snap.stats.kills), accent: 'orange' },
+    { label: 'Макс. комбо', value: String(snap.stats.maxCombo), accent: 'coral' },
+  ];
+}
+
+export default function Home() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const [snap, setSnap] = useState<HudSnapshot | null>(null);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showArsenal, setShowArsenal] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [webglError, setWebglError] = useState(false);
+  const [bootNonce, setBootNonce] = useState(0);
+  const [isTouch, setIsTouch] = useState(() => window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 820);
+  const [joyVec, setJoyVec] = useState({ x: 0, y: 0, active: false });
+  const joyPointer = useRef<number | null>(null);
+  const joyBaseRef = useRef<HTMLDivElement>(null);
+  const pausedByHelp = useRef(false);
+  const pausedByArsenal = useRef(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      startGame(canvas, overlayRef.current);
+      setWebglError(false);
+    } catch {
+      setWebglError(true);
+      return;
+    }
+    const g = getGame();
+    const unsub = g?.subscribe((s) => setSnap(s)) ?? (() => {});
+    if (g) setSnap(g.snapshot());
+
+    const mq = window.matchMedia('(pointer: coarse)');
+    const onMedia = () => setIsTouch(mq.matches || window.innerWidth <= 820);
+    mq.addEventListener('change', onMedia);
+    window.addEventListener('resize', onMedia);
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'KeyM' && !e.repeat) getGame()?.toggleMute();
+    };
+    window.addEventListener('keydown', onKey);
+
+    return () => {
+      unsub();
+      mq.removeEventListener('change', onMedia);
+      window.removeEventListener('resize', onMedia);
+      window.removeEventListener('keydown', onKey);
+      stopGame();
+    };
+  }, [bootNonce]);
+
+  useEffect(() => {
+    if (!showHelp && !showArsenal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (showArsenal) closeArsenal();
+      else if (showHelp) closeHelp();
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  });
+
+  const openHelp = () => {
+    const g = getGame();
+    if (!g) return;
+    if (g.state === 'playing') {
+      g.togglePause();
+      pausedByHelp.current = true;
+    } else {
+      pausedByHelp.current = false;
+    }
+    g.setInputBlocked(true);
+    setShowHelp(true);
+  };
+
+  const closeHelp = () => {
+    setShowHelp(false);
+    const g = getGame();
+    g?.setInputBlocked(false);
+    if (pausedByHelp.current) {
+      pausedByHelp.current = false;
+      g?.resumeRun();
+    }
+  };
+
+  const openArsenal = () => {
+    const g = getGame();
+    if (!g) return;
+    if (g.state === 'playing') {
+      g.togglePause();
+      pausedByArsenal.current = true;
+    } else {
+      pausedByArsenal.current = false;
+    }
+    g.setInputBlocked(true);
+    setConfirmReset(false);
+    setShowArsenal(true);
+  };
+
+  const closeArsenal = () => {
+    setShowArsenal(false);
+    setConfirmReset(false);
+    const g = getGame();
+    g?.setInputBlocked(false);
+    if (pausedByArsenal.current) {
+      pausedByArsenal.current = false;
+      g?.resumeRun();
+    }
+  };
+
+  const updateJoystick = (clientX: number, clientY: number) => {
+    const el = joyBaseRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.33;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const d = Math.hypot(dx, dy);
+    if (d > maxR) {
+      dx = (dx / d) * maxR;
+      dy = (dy / d) * maxR;
+    }
+    setJoyVec({ x: dx, y: dy, active: true });
+    getGame()?.setJoystick(dx / maxR, -dy / maxR, true);
+  };
+
+  const onJoyDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    joyPointer.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateJoystick(e.clientX, e.clientY);
+  };
+
+  const onJoyMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joyPointer.current !== e.pointerId) return;
+    updateJoystick(e.clientX, e.clientY);
+  };
+
+  const onJoyUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joyPointer.current !== e.pointerId) return;
+    joyPointer.current = null;
+    setJoyVec({ x: 0, y: 0, active: false });
+    getGame()?.setJoystick(0, 0, false);
+  };
+
+  const state: ScreenState = snap?.state ?? 'title';
+  const inRun = state === 'playing' || state === 'paused' || state === 'upgrade';
+  const hpPct = snap ? Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100)) : 100;
+  const hotfixReady = (snap?.hotfix ?? 0) >= 100;
+  const dashReady = (snap?.dashPct ?? 0) <= 0.001;
+  const career = snap?.career;
+
+  return (
+    <div id="game-root" className={state === 'playing' ? 'is-playing' : ''}>
+      <canvas id="game-canvas" ref={canvasRef} aria-label="Игровое поле — серверная арена" />
+      <canvas id="fx-canvas" ref={overlayRef} aria-hidden="true" />
+
+      {state === 'playing' && hpPct <= 30 && <div className="low-hp-vignette" aria-hidden="true" />}
+
+      {webglError && (
+        <div className="screen-layer modal-backdrop">
+          <section className="modal-card">
+            <div className="modal-tag coral-tag">WEBGL НЕДОСУПЕН</div>
+            <h2>НУЖЕН 3D-РЕНДЕР</h2>
+            <p className="modal-sub">Браузер не смог создать WebGL-контекст. Включи аппаратное ускорение в настройках браузера или открой игру в другом браузере.</p>
+            <button type="button" className="cta-primary compact" onClick={() => setBootNonce((n) => n + 1)}>Попробовать снова</button>
+          </section>
+        </div>
+      )}
+
+      {state === 'title' && (
+        <div className="utility-bar">
+          <button className="icon-btn" type="button" onClick={() => getGame()?.setQuality(snap?.quality === 'high' ? 'low' : 'high')} title="Переключить качество графики" aria-label="Качество графики">
+            <Gauge size={20} />
+            <span className="utility-label">{snap?.quality === 'low' ? 'Эко' : 'HD'}</span>
+          </button>
+          <button className="icon-btn" type="button" onClick={() => getGame()?.toggleMute()} title="Звук (M)" aria-label={snap?.muted ? 'Включить звук' : 'Выключить звук'}>
+            {snap?.muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
+          </button>
+        </div>
+      )}
+
+      {/* Title screen */}
+      {state === 'title' && snap && (
+        <div className="screen-layer title-layer">
+          <section className="title-panel">
+            <div className="terminal-pill">
+              <Terminal size={15} />
+              <span>$ git push origin friday-23-59</span>
+              <span className="cursor-blink">▊</span>
+            </div>
+            <h1 className="game-logo">
+              РЕЛИЗ
+              <span>В ПЯТНИЦУ</span>
+            </h1>
+            <p className="title-lead">
+              Ты — девопс-бот на ночном деплое. Закидывай баги клавишами, прокачивай арсенал и переживи{' '}
+              <strong>10 волн</strong> до босса Техдолга.
+            </p>
+
+            <div className="difficulty-block">
+              <div className="micro-label">УРОВЕНЬ БОЛИ</div>
+              <div className="difficulty-options" role="group" aria-label="Сложность">
+                {(Object.keys(DIFFICULTIES) as DifficultyId[]).map((id) => {
+                  const d = DIFFICULTIES[id];
+                  const active = snap.difficulty === id;
+                  return (
+                    <button key={id} type="button" className={`diff-btn ${active ? 'active' : ''}`} onClick={() => getGame()?.setDifficulty(id)}>
+                      <strong>{d.label}</strong>
+                      <small>{d.tagline}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button className="cta-primary" type="button" onClick={() => getGame()?.startRun()}>
+              <Play size={24} fill="currentColor" />
+              <span>ВЫКАТИТЬ НА ПРОД</span>
+              {!isTouch && <kbd>SPACE</kbd>}
+            </button>
+
+            <button className="career-cta" type="button" onClick={openArsenal}>
+              <div className="career-cta-left">
+                <Award size={22} />
+                <div>
+                  <strong>Ур. {snap.career.level} · {snap.career.rank}</strong>
+                  <div className="career-mini-bar"><div style={{ width: `${snap.career.xpPct}%` }} /></div>
+                </div>
+              </div>
+              <div className="career-cta-right">
+                <span>{snap.career.unlockedWeapons.length}/5 оружия</span>
+                <small>Арсенал и заслуги →</small>
+              </div>
+            </button>
+
+            <div className="title-meta">
+              <div className="record-chip">
+                <Trophy size={16} />
+                <span>Рекорд: <strong>{snap.bestScore.toLocaleString('ru-RU')}</strong></span>
+              </div>
+              <div className="record-chip">
+                <Flame size={16} />
+                <span>Макс. волна: <strong>{Math.max(snap.bestWave, snap.career.bestWaveEver)}</strong></span>
+              </div>
+            </div>
+
+            <div className="controls-strip">
+              {isTouch ? (
+                <><span><strong>Джойстик</strong> слева</span><span><strong>Рывок</strong> и <strong>Хотфикс</strong> справа</span><span>Стреляет сам</span></>
+              ) : (
+                <><span><kbd>WASD</kbd> движение</span><span><kbd>SPACE</kbd> рывок</span><span><kbd>E</kbd> хотфикс</span><span><kbd>1–5</kbd> оружие</span></>
+              )}
+            </div>
+          </section>
+
+          <div className="title-status-card" aria-hidden="true">
+            <div className="status-row"><span className="pulse-dot" /> PROD CLUSTER · STATUS: ПОКА ЖИВ</div>
+            <div className="status-mono">career xp {snap.career.totalXp} · ошибки 404 · баги в пути</div>
+          </div>
+        </div>
+      )}
+
+      {/* HUD */}
+      {inRun && snap && (
+        <>
+          <div className="hud-top">
+            <div className="hud-vitals">
+              <div className="bar-block">
+                <div className="bar-label"><span>СТАБИЛЬНОСТЬ</span><strong>{snap.hp}/{snap.maxHp}</strong></div>
+                <div className="meter hp-meter"><div className="meter-fill" style={{ width: `${hpPct}%` }} /></div>
+              </div>
+              <button
+                type="button"
+                className={`bar-block hotfix-btn ${hotfixReady ? 'ready' : ''}`}
+                onClick={() => getGame()?.triggerHotfix()}
+                title="Активировать хотфикс (E)"
+              >
+                <div className="bar-label"><span><Zap size={12} /> ХОТФИКС</span><strong>{hotfixReady ? (isTouch ? 'ЖМИ!' : 'E · ГОТОВ') : `${Math.floor(snap.hotfix)}%`}</strong></div>
+                <div className="meter hotfix-meter"><div className="meter-fill" style={{ width: `${snap.hotfix}%` }} /></div>
+              </button>
+            </div>
+
+            <div className="hud-wave">
+              <div className="wave-pill">
+                <strong>ВОЛНА {snap.wave}{!snap.endless && snap.wave <= snap.victoryWave ? `/${snap.victoryWave}` : ' · ∞'}</strong>
+                <span className="wave-title-text">{snap.waveTitle}</span>
+              </div>
+              {!snap.bossActive && (
+                <div className="wave-progress-track" title={`Закрыто ${snap.killsInWave} из ${snap.waveQuota}`}>
+                  <div style={{ width: `${snap.waveProgress * 100}%` }} />
+                </div>
+              )}
+            </div>
+
+            <div className="hud-score-block">
+              <div className="score-number">{snap.score.toLocaleString('ru-RU')}</div>
+              <div className="score-sub">рекорд {snap.bestScore.toLocaleString('ru-RU')}</div>
+              <div className="hud-icon-row">
+                <button className="icon-btn" type="button" onClick={() => getGame()?.toggleMute()} title="Звук (M)" aria-label={snap.muted ? 'Включить звук' : 'Выключить звук'}>
+                  {snap.muted ? <VolumeX size={19} /> : <Volume2 size={19} />}
+                </button>
+                <button className="icon-btn" type="button" onClick={openHelp} title="Как играть" aria-label="Справка">
+                  <HelpCircle size={19} />
+                </button>
+                <button className="icon-btn pause-btn" type="button" onClick={() => getGame()?.togglePause()} title="Пауза (Esc)" aria-label="Пауза">
+                  <Pause size={19} />
+                </button>
+              </div>
+              {snap.combo >= 3 && (
+                <div className="combo-badge">
+                  <strong>×{snap.comboMult}</strong>
+                  <div>
+                    <span>{snap.combo} подряд</span>
+                    <div className="combo-track"><div style={{ width: `${snap.comboPct * 100}%` }} /></div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {snap.bossActive && (
+            <div className="boss-bar-wrap">
+              <div className="boss-bar-label"><span>{snap.bossName}</span><span>БОСС</span></div>
+              <div className="meter boss-meter"><div className="meter-fill" style={{ width: `${snap.bossHpPct * 100}%` }} /></div>
+            </div>
+          )}
+
+          {snap.banner && state === 'playing' && (
+            <div key={snap.banner.id} className={`wave-banner tone-${snap.banner.tone}`}>
+              <div className="wave-banner-title">{snap.banner.title}</div>
+              <div className="wave-banner-sub">{snap.banner.subtitle}</div>
+            </div>
+          )}
+
+          {/* Desktop weapon dock */}
+          {!isTouch && inRun && (
+            <div className={`weapon-dock ${state === 'playing' ? '' : 'dimmed'}`} aria-label="Быстрая смена оружия">
+              {WEAPONS.map((w, idx) => {
+                const unlocked = snap.unlockedWeapons.includes(w.id);
+                const selected = snap.weaponId === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`weapon-slot ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'}`}
+                    style={{ '--w-color': w.color } as CSSProperties}
+                    onClick={() => getGame()?.equipBySlot(idx)}
+                    title={unlocked ? `${w.name} — ${w.tag}` : `Закрыто: ${w.meritLabel}`}
+                  >
+                    <kbd>{w.hotkey}</kbd>
+                    {unlocked ? <WeaponGlyph id={w.id} size={18} /> : <Lock size={15} />}
+                    <span>{w.shortName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {snap.hint && state === 'playing' && !isTouch && (
+            <div className="hint-bar"><Crosshair size={15} /><span>{snap.hint}</span></div>
+          )}
+
+          {/* Touch controls */}
+          {isTouch && (state === 'playing' || state === 'paused') && (
+            <>
+              <div className="mobile-weapon-switch" style={{ '--w-color': snap.weaponColor } as CSSProperties}>
+                <button type="button" className="mw-arrow" onClick={() => getGame()?.cycleWeapon(-1)} aria-label="Предыдущее оружие">
+                  <ChevronLeft size={20} />
+                </button>
+                <button type="button" className="mw-main" onClick={() => getGame()?.cycleWeapon(1)} title="Нажми, чтобы сменить оружие">
+                  <WeaponGlyph id={snap.weaponId} size={18} />
+                  <span>{snap.career.unlockedWeapons.length > 1 ? snap.weaponName : 'Макрос (открывай новое!)'}</span>
+                </button>
+                <button type="button" className="mw-arrow" onClick={() => getGame()?.cycleWeapon(1)} aria-label="Следующее оружие">
+                  <ChevronRight size={20} />
+                </button>
+              </div>
+              <div className="touch-controls">
+                <div
+                  ref={joyBaseRef}
+                  className={`joystick-base ${joyVec.active ? 'active' : ''}`}
+                  onPointerDown={onJoyDown}
+                  onPointerMove={onJoyMove}
+                  onPointerUp={onJoyUp}
+                  onPointerCancel={onJoyUp}
+                  role="application"
+                  aria-label="Виртуальный джойстик движения"
+                >
+                  <div className="joystick-knob" style={{ transform: `translate(${joyVec.x}px, ${joyVec.y}px)` }} />
+                </div>
+                <div className="touch-action-buttons">
+                  <button type="button" className={`touch-skill dash-skill ${dashReady ? 'ready' : ''}`} onPointerDown={(e) => { e.preventDefault(); getGame()?.triggerDash(); }}>
+                    <Wind size={26} />
+                    <span>{dashReady ? 'РЫВОК' : `${Math.ceil((snap.dashPct * 2.2) * 10) / 10}`}</span>
+                  </button>
+                  <button type="button" className={`touch-skill hotfix-skill ${hotfixReady ? 'ready' : ''}`} onPointerDown={(e) => { e.preventDefault(); getGame()?.triggerHotfix(); }}>
+                    <Zap size={30} fill={hotfixReady ? 'currentColor' : 'none'} />
+                    <span>{hotfixReady ? 'ХОТФИКС!' : `${Math.floor(snap.hotfix)}%`}</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+          {isTouch && snap.hint && state === 'playing' && !joyVec.active && (
+            <div className="hint-bar touch-hint"><span>{snap.hint}</span></div>
+          )}
+        </>
+      )}
+
+      {/* Upgrade selection */}
+      {state === 'upgrade' && snap && (
+        <div className="screen-layer modal-backdrop upgrade-backdrop">
+          <div className="upgrade-header">
+            <div className="upgrade-kicker">ВОЛНА {snap.wave} ЗАЧИЩЕНА · +ОПЫТ КАРЬЕРЫ НАЧИСЛЕН</div>
+            <h2>Выбери апгрейд на прод</h2>
+            <p>+14 HP и кофе уже твои. {!isTouch && 'Жми 1, 2 или 3 — или ткни в карточку.'}</p>
+            <div className="threat-forecast" aria-label="Угрозы следующей волны">
+              <span className="forecast-label">Волна {snap.wave + 1}:</span>
+              {snap.nextWaveThreats.map((t) => (
+                <span key={t.text} className={`forecast-chip ${t.fresh ? 'fresh' : ''}`}>{t.fresh ? 'НОВОЕ · ' : ''}{t.text}</span>
+              ))}
+            </div>
+          </div>
+          <div className="upgrade-cards">
+            {snap.upgrades.map((u, idx) => {
+              const lvl = snap.upgradeLevels[u.key as UpgradeSpec['key']] ?? 0;
+              return (
+                <button key={`${u.key}-${idx}`} type="button" className={`upgrade-card accent-${u.accent}`} onClick={() => getGame()?.pickUpgrade(idx)}>
+                  <div className="card-top-row">
+                    <div className="upgrade-icon"><UpgradeIcon name={u.icon} /></div>
+                    {!isTouch && <kbd className="choice-kbd">{idx + 1}</kbd>}
+                  </div>
+                  <div className="card-lvl">УРОВЕНЬ {lvl} → {lvl + 1}</div>
+                  <h3>{u.name}</h3>
+                  <div className="card-tag">{u.tag}</div>
+                  <p>{u.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Pause */}
+      {state === 'paused' && !showArsenal && !showHelp && (
+        <div className="screen-layer modal-backdrop">
+          <section className="modal-card pause-card">
+            <div className="modal-tag">PROCESS SUSPENDED</div>
+            <h2>ПАУЗА</h2>
+            <p className="modal-sub">Серверы на холостом ходу. Баги делают вид, что ничего не трогали.</p>
+            <div className="modal-actions">
+              <button type="button" className="cta-primary compact" onClick={() => getGame()?.resumeRun()}>
+                <Play size={20} fill="currentColor" /> Продолжить {!isTouch && <kbd>ESC</kbd>}
+              </button>
+              <button type="button" className="cta-secondary" onClick={openArsenal}>
+                <Swords size={18} /> Арсенал · {snap?.career.unlockedWeapons.length}/5 оружия
+              </button>
+              <button type="button" className="cta-secondary" onClick={() => getGame()?.restartRun()}>
+                <RotateCcw size={18} /> Начать заново
+              </button>
+              <div className="two-col-btns">
+                <button type="button" className="cta-secondary" onClick={() => getGame()?.toggleMute()}>
+                  {snap?.muted ? <VolumeX size={18} /> : <Volume2 size={18} />} {snap?.muted ? 'Звук выкл' : 'Звук вкл'}
+                </button>
+                <button type="button" className="cta-secondary" onClick={() => getGame()?.setQuality(snap?.quality === 'high' ? 'low' : 'high')}>
+                  <Gauge size={18} /> {snap?.quality === 'low' ? 'Эко' : 'Высокое'} качество
+                </button>
+              </div>
+              <button type="button" className="cta-ghost" onClick={() => getGame()?.backToTitle()}>В главное меню</button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Game over */}
+      {state === 'gameover' && snap && (
+        <div className="screen-layer modal-backdrop gameover-backdrop">
+          <section className="modal-card end-card gameover-card">
+            {snap.isNewBest && <div className="record-ribbon"><Trophy size={16} /> НОВЫЙ РЕКОРД!</div>}
+            <div className="modal-tag coral-tag">FATAL EXCEPTION · UNHANDLED PROMISE</div>
+            <h2>ПРОД ЛЁГ</h2>
+            <div className="stack-trace"><Terminal size={16} /><span>{snap.crashReason}</span></div>
+            <div className="stats-grid">
+              {statCards(snap).map((c) => (
+                <div key={c.label} className={`stat-tile accent-${c.accent}`}><small>{c.label}</small><strong>{c.value}</strong></div>
+              ))}
+            </div>
+            <div className="career-gains-box">
+              <div className="career-gains-top">
+                <span>+{snap.runXpEarned} XP опыта карьеры</span>
+                <strong>Ур. {snap.career.level} · {snap.career.rank}</strong>
+              </div>
+              <div className="career-mini-bar big"><div style={{ width: `${snap.career.xpPct}%` }} /></div>
+              {snap.runUnlocks.length > 0 && (
+                <div className="unlock-chips">
+                  {snap.runUnlocks.map((u) => <span key={u}>{u}</span>)}
+                </div>
+              )}
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="cta-primary compact" onClick={() => getGame()?.restartRun()}>
+                <RotateCcw size={20} /> ЕЩЁ СМЕНУ {!isTouch && <kbd>SPACE</kbd>}
+              </button>
+              <button type="button" className="cta-secondary" onClick={openArsenal}>
+                <Swords size={18} /> Оружейная и заслуги ({snap.career.unlockedWeapons.length}/5)
+              </button>
+              <button type="button" className="cta-ghost" onClick={() => getGame()?.backToTitle()}>В главное меню</button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Victory */}
+      {state === 'victory' && snap && (
+        <div className="screen-layer modal-backdrop victory-backdrop">
+          <section className="modal-card end-card victory-card">
+            {snap.isNewBest && <div className="record-ribbon"><Trophy size={16} /> НОВЫЙ РЕКОРД!</div>}
+            <div className="modal-tag lime-tag">BUILD PASSED · 10/10 ВОЛН ПРОЙДЕНО</div>
+            <h2>ПРОД ЖИВ!</h2>
+            <p className="modal-sub">Ты пережил пятничный релиз, победил Легаси и заслужил выходные. Или бесконечный хардкор.</p>
+            <div className="stats-grid">
+              {statCards(snap).map((c) => (
+                <div key={c.label} className={`stat-tile accent-${c.accent}`}><small>{c.label}</small><strong>{c.value}</strong></div>
+              ))}
+            </div>
+            <div className="career-gains-box">
+              <div className="career-gains-top">
+                <span>+{snap.runXpEarned} XP опыта карьеры</span>
+                <strong>Ур. {snap.career.level} · {snap.career.rank}</strong>
+              </div>
+              <div className="career-mini-bar big"><div style={{ width: `${snap.career.xpPct}%` }} /></div>
+              {snap.runUnlocks.length > 0 && (
+                <div className="unlock-chips">
+                  {snap.runUnlocks.map((u) => <span key={u}>{u}</span>)}
+                </div>
+              )}
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="cta-primary compact" onClick={() => getGame()?.continueEndless()}>
+                <InfinityIcon size={22} /> БЕСКОНЕЧНЫЙ РЕЖИМ
+              </button>
+              <button type="button" className="cta-secondary" onClick={openArsenal}>
+                <Swords size={18} /> Оружейная и заслуги ({snap.career.unlockedWeapons.length}/5)
+              </button>
+              <div className="two-col-btns">
+                <button type="button" className="cta-secondary" onClick={() => getGame()?.restartRun()}><RotateCcw size={18} /> Новая смена</button>
+                <button type="button" className="cta-secondary" onClick={() => getGame()?.backToTitle()}>В меню</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Arsenal & Achievements modal */}
+      {showArsenal && snap && career && (
+        <div className="screen-layer modal-backdrop arsenal-backdrop" onClick={closeArsenal}>
+          <section className="modal-card arsenal-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Оружейная и заслуги">
+            <div className="arsenal-head">
+              <div>
+                <div className="modal-tag lime-tag">CAREER PROFILE · ПРОГРЕСС МЕЖДУ СМЕНАМИ</div>
+                <h2>Оружейная и заслуги</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={closeArsenal} aria-label="Закрыть оружейную">✕</button>
+            </div>
+
+            <div className="arsenal-career-card">
+              <div className="arsenal-rank-badge">
+                <strong>УР. {career.level}</strong>
+                <span>{career.rank}</span>
+              </div>
+              <div className="arsenal-career-body">
+                <div className="arsenal-xp-row">
+                  <span>Опыт инженера: <strong>{career.xpIntoLevel} / {career.xpNeeded} XP</strong> (всего {career.totalXp})</span>
+                  <span className="perk-pill">+{career.damageBonusPct}% урон</span>
+                </div>
+                <div className="career-mini-bar big"><div style={{ width: `${career.xpPct}%` }} /></div>
+                <div className="arsenal-stats-row">
+                  <span>Багов за карьеру: <strong>{career.totalKills}</strong></span>
+                  <span>Боссов: <strong>{career.bossesKilled}</strong></span>
+                  <span>Лучшее комбо: <strong>{career.bestCombo}</strong></span>
+                  <span>Медали: <strong>{career.medalsEarned}/{career.medalsTotal}</strong></span>
+                </div>
+              </div>
+            </div>
+
+            <div className="arsenal-columns">
+              <div className="arsenal-col">
+                <div className="arsenal-section-title"><Swords size={18} /> Арсенал ({career.unlockedWeapons.length}/5)</div>
+                <p className="arsenal-sub">Получай мощное оружие за конкретные заслуги. Переключайся прямо в бою: разные цели боятся разного оружия.</p>
+                {WEAPONS.map((w) => {
+                  const unlocked = career.unlockedWeapons.includes(w.id);
+                  const selected = career.equippedWeapon === w.id;
+                  const prog = weaponUnlockProgress(career, w);
+                  return (
+                    <div key={w.id} className={`arsenal-weapon-card ${selected ? 'equipped' : ''} ${unlocked ? '' : 'locked'}`} style={{ '--w-color': w.color } as CSSProperties}>
+                      <div className="aw-top">
+                        <div className="aw-icon">{unlocked ? <WeaponGlyph id={w.id} size={24} /> : <Lock size={20} />}</div>
+                        <div className="aw-title">
+                          <h3>{w.name}</h3>
+                          <span>{w.tag}</span>
+                        </div>
+                        <kbd className="aw-hotkey">{w.hotkey}</kbd>
+                      </div>
+                      <div className="aw-bars">
+                        <div><small>Урон</small><span className="aw-track"><i style={{ width: `${w.statBars.power}%` }} /></span></div>
+                        <div><small>Скоростр.</small><span className="aw-track"><i style={{ width: `${w.statBars.speed}%` }} /></span></div>
+                        <div><small>Пробитие</small><span className="aw-track"><i style={{ width: `${w.statBars.pierce}%` }} /></span></div>
+                      </div>
+                      <p className="aw-desc">{w.desc}</p>
+                      <p className="aw-tip">Тактика: {w.tip}</p>
+                      {unlocked ? (
+                        <button type="button" className={`aw-action ${selected ? 'is-equipped' : ''}`} onClick={() => getGame()?.equipWeapon(w.id)}>
+                          {selected ? '✓ Экипировано (в руках бота)' : `Оснастить на смену`}
+                        </button>
+                      ) : (
+                        <div className="aw-merit-box">
+                          <div className="aw-merit-text"><Lock size={13} /><span>Заслуга: {w.meritLabel}</span></div>
+                          <div className="career-mini-bar"><div style={{ width: `${(prog.current / prog.target) * 100}%` }} /></div>
+                          <small>{prog.current} / {prog.target}</small>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="arsenal-col">
+                <div className="arsenal-section-title"><Sparkles size={18} /> Медали и награды ({career.medalsEarned}/{career.medalsTotal})</div>
+                <p className="arsenal-sub">Каждая заслуга даёт опыт карьеры (+2% постоянного урона за уровень) и открывает новые пушки.</p>
+                <div className="merit-list">
+                  {career.merits.map((m) => (
+                    <div key={m.id} className={`merit-card ${m.earned ? 'earned' : ''}`}>
+                      <div className="merit-icon">{m.earned ? <Award size={22} /> : <Trophy size={20} />}</div>
+                      <div className="merit-body">
+                        <div className="merit-head-row">
+                          <strong>{m.title}</strong>
+                          <span className="merit-xp">+{m.rewardXp} XP</span>
+                        </div>
+                        <p>{m.desc}</p>
+                        {m.unlockWeaponName && (
+                          <div className="merit-unlock-tag"><WeaponGlyph id={m.unlockWeapon!} size={13} /> Открывает «{m.unlockWeaponName}»</div>
+                        )}
+                        {m.earned ? (
+                          <div className="merit-done">✓ Заслуга подтверждена</div>
+                        ) : (
+                          <div className="merit-progress">
+                            <div className="career-mini-bar"><div style={{ width: `${(m.current / m.target) * 100}%` }} /></div>
+                            <small>{m.current} / {m.target}</small>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="arsenal-footer">
+              <small>Прогресс карьеры и открытое оружие хранятся в этом браузере (localStorage).</small>
+              <div className="arsenal-footer-actions">
+                <button
+                  type="button"
+                  className={`cta-ghost reset-career-btn ${confirmReset ? 'confirm' : ''}`}
+                  onClick={() => {
+                    if (!confirmReset) setConfirmReset(true);
+                    else {
+                      getGame()?.resetCareerProgress();
+                      setConfirmReset(false);
+                    }
+                  }}
+                >
+                  {confirmReset ? 'Точно сбросить? Нажми ещё раз' : 'Сбросить прогресс карьеры'}
+                </button>
+                <button type="button" className="cta-primary compact arsenal-close-cta" onClick={closeArsenal}>Готово, к багам!</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Help modal */}
+      {showHelp && (
+        <div className="screen-layer modal-backdrop" onClick={closeHelp}>
+          <section className="modal-card help-card" onClick={(e) => e.stopPropagation()}>
+            <div className="help-head">
+              <h2>КАК НЕ УРОНИТЬ ПРОД</h2>
+              <button type="button" className="icon-btn" onClick={closeHelp} aria-label="Закрыть справку">✕</button>
+            </div>
+            <ul className="help-list">
+              <li><Keyboard size={20} /><div><strong>Движение:</strong> WASD / стрелки или левый джойстик. Бот стреляет автоматически по ближайшему багу.</div></li>
+              <li><Swords size={20} /><div><strong>5 видов оружия (клавиши 1–5 или кнопки на экране):</strong> открываются за заслуги в карьере и переключаются прямо в бою под ситуацию.</div></li>
+              <li><Crosshair size={20} /><div><strong>Прицельный огонь (ПК):</strong> зажми ЛКМ и веди курсор — залп пойдёт точно в него.</div></li>
+              <li><Wind size={20} /><div><strong>Рывок (SPACE / SHIFT):</strong> неуязвимость, урон на пути, режет вражеские снаряды и пробивает щиты.</div></li>
+              <li><Zap size={20} /><div><strong>Хотфикс (E / ПКМ):</strong> на 100% заряда очищает экран от снарядов, замораживает багов (у замороженных отключается щит!) и сносит их HP.</div></li>
+              <li><Shield size={20} /><div><strong>Новые угрозы:</strong> Щитоносцы (волна 4) блокируют удары спереди — заходи сбоку. Руткиты (волна 6) телепортируются на фиолетовый круг. Форк-бомбы (волна 7) взрываются по таймеру — сбей их, чтобы взорвать соседних багов!</div></li>
+              <li><Flame size={20} /><div><strong>Перегрев стоек и элиты:</strong> с 3-й волны на полу появляются оранжевые зоны жара (убивают и багов!). С 4-й — золотые элитные баги с ×2.5 HP и щедрыми наградами.</div></li>
+              <li><Coffee size={20} /><div><strong>Кофе и карьера:</strong> кофе лечит и заряжает хотфикс. Опыт карьеры копится даже в неудачной смене — каждый уровень даёт постоянный бонус к урону.</div></li>
+            </ul>
+            <button type="button" className="cta-primary compact" onClick={closeHelp}>Понятно, на прод!</button>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
