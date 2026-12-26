@@ -305,6 +305,33 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
+const releasedCanvases = new WeakSet<HTMLCanvasElement>();
+
+function queryFlagEnabled(name: string): boolean {
+  return new URLSearchParams(window.location.search).get(name) === '1';
+}
+
+function shouldPreserveDrawingBuffer(): boolean {
+  return queryFlagEnabled('verify') || queryFlagEnabled('preserveDrawingBuffer');
+}
+
+function reviveGameCanvas(canvas: HTMLCanvasElement): HTMLCanvasElement {
+  let target = canvas;
+  if (!target.isConnected && target.id) {
+    const live = document.getElementById(target.id);
+    if (live instanceof HTMLCanvasElement) target = live;
+  }
+  if (!releasedCanvases.has(target)) return target;
+
+  // A canvas keeps a lost WebGL context after forceContextLoss(); reuse requires a fresh node.
+  const next = target.cloneNode(false) as HTMLCanvasElement;
+  next.width = target.width;
+  next.height = target.height;
+  if (target.parentNode) target.replaceWith(next);
+  releasedCanvases.delete(target);
+  return next;
+}
+
 export class FridayGame {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -482,11 +509,17 @@ export class FridayGame {
   private onBeforeUnload = () => { this.career.save(); };
 
   constructor(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement | null) {
+    canvas = reviveGameCanvas(canvas);
     this.canvas = canvas;
     this.overlay = overlay;
     if (overlay) this.ctx2d = overlay.getContext('2d');
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, preserveDrawingBuffer: true, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      preserveDrawingBuffer: shouldPreserveDrawingBuffer(),
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -3574,6 +3607,8 @@ export class FridayGame {
     for (const t of textures) t.dispose();
     for (const m of mats) m.dispose();
     for (const g of geos) g.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.dispose();
+    releasedCanvases.add(this.canvas);
   }
 }

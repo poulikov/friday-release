@@ -10,7 +10,8 @@
  * - The canvas is looked up by id — CANVAS_ID below must match the <canvas id="..."> that
  *   src/pages/Home.tsx renders. Rename it in one place and you must rename it in the other.
  * - Both WebGL and 2D canvases are supported: WebGL is read through readPixels (needs
- *   preserveDrawingBuffer), a 2D canvas through getImageData.
+ *   preserveDrawingBuffer), a 2D canvas through getImageData. Production keeps
+ *   preserveDrawingBuffer off; this script loads `/?verify=1` so the renderer preserves the buffer.
  * - Headless falls back to SwiftShader (software GL): it proves rendering/logic correctness only,
  *   never performance. Measure fps on a real GPU separately.
  * - Screenshots land in verification-shots/ (process files: review them, then delete the dir
@@ -46,7 +47,8 @@ const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css
 
 const server = createServer(async (req, res) => {
   try {
-    const raw = req.url === "/" ? "/index.html" : req.url.split("?")[0];
+    const pathOnly = (req.url ?? "/").split("?")[0];
+    const raw = pathOnly === "/" ? "/index.html" : pathOnly;
     // Decode: request paths are percent-encoded, so an asset named "level 1.png" arrives as
     // "level%201.png" and would 404 (surfacing later as a bogus console-error failure).
     let path;
@@ -88,7 +90,7 @@ const consoleErrors = [];
 page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
 
-await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "networkidle" });
+await page.goto(`http://127.0.0.1:${port}/?verify=1`, { waitUntil: "networkidle" });
 // The page boots through a React shell (src/main.tsx -> src/App.tsx -> src/pages/Home.tsx),
 // so the canvas only exists after the first effect runs: wait for the readiness flag the game
 // raises on its first rendered frame, then fall back to a fixed delay if it never appears.
@@ -100,7 +102,7 @@ await page.waitForTimeout(1200);
 // 1) The canvas must actually render content (not a black screen). Judge by reading the drawing
 //    buffer, not the screenshot — on headless/swiftshader the compositor may show the canvas as
 //    black while the drawing buffer holds the real frame. WebGL needs preserveDrawingBuffer for
-//    that read (the template's src/game/boot.ts enables it); 2D canvases go through getImageData.
+//    that read (`/?verify=1` enables it in src/game/game.ts); 2D canvases go through getImageData.
 const shot = await page.evaluate((id) => {
   const SAMPLES = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]];
   const el = document.getElementById(id);

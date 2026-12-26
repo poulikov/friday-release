@@ -514,6 +514,7 @@ export interface EnvironmentRig {
   dataCubes: THREE.InstancedMesh;
   dataSeeds: Float32Array;
   beaconMat: THREE.MeshStandardMaterial;
+  dummy: THREE.Object3D;
 }
 
 export function buildEnvironment(): EnvironmentRig {
@@ -614,11 +615,11 @@ export function buildEnvironment(): EnvironmentRig {
   }
   group.add(dataCubes);
 
-  return { group, dataCubes, dataSeeds, beaconMat };
+  return { group, dataCubes, dataSeeds, beaconMat, dummy: new THREE.Object3D() };
 }
 
 export function updateEnvironment(env: EnvironmentRig, t: number): void {
-  const dummy = new THREE.Object3D();
+  const dummy = env.dummy;
   for (let i = 0; i < env.dataSeeds.length / 4; i++) {
     const a = env.dataSeeds[i * 4] + t * 0.04;
     const r = env.dataSeeds[i * 4 + 1];
