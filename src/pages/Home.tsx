@@ -256,7 +256,7 @@ export default function Home() {
 
   return (
     <div id="game-root" className={state === 'playing' ? 'is-playing' : ''}>
-      <canvas id="game-canvas" ref={canvasRef} aria-label="Игровое поле — серверная арена" />
+      <canvas key={bootNonce} id="game-canvas" ref={canvasRef} aria-label="Игровое поле — серверная арена" />
       <canvas id="fx-canvas" ref={overlayRef} aria-hidden="true" />
 
       {state === 'playing' && hpPct <= 30 && <div className="low-hp-vignette" aria-hidden="true" />}
