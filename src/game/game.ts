@@ -2738,9 +2738,13 @@ export class FridayGame {
           } else {
             e.timer -= dt;
             if (e.timer <= 0) {
-              // Unstopped bomb self-destructs: hurts player in circle AND damages bugs
+              // Unstopped bomb self-destructs: hurts player in circle AND damages bugs.
+              // Count it toward wave quota so a leftover self-detonation cannot softlock
+              // the wave. Skip killEnemyAt: the player did not shoot it down, so no
+              // XP/score/combo/drops and no safe "defused" blast.
               const bx = e.x;
               const bz = e.z;
+              this.killsInWave++;
               this.releaseEnemyAt(i);
               this.pendingBombBlasts.push({ x: bx, z: bz, radius: 5.6, enemyDmg: 105, playerDmg: 22 * DIFFICULTIES[this.difficulty].dmgMul, bossDmg: 0.25, color: 0xff2e4c, fromPlayer: false });
               continue;
