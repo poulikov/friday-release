@@ -492,6 +492,7 @@ export class FridayGame {
   private listeners = new Set<(s: HudSnapshot) => void>();
   private disposed = false;
   private unsubResize: () => void;
+  private unsubVisibility: () => void;
   private lastWaveSpawnedInfo = '';
 
   // Persistent career, unlockable weapons & escalating hazards
@@ -693,6 +694,16 @@ export class FridayGame {
     this.careerDamageMul = 1 + this.career.levelInfo().damageBonusPct / 100;
 
     this.input = new Input(canvas);
+    const onVisibilityChange = () => {
+      if (document.hidden) this.pauseWhenBackgrounded();
+    };
+    const onPageHide = () => this.pauseWhenBackgrounded();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    this.unsubVisibility = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
     this.setupTitleScene();
 
     this.loop = new GameLoop({
@@ -1002,6 +1013,16 @@ export class FridayGame {
     } else if (this._state === 'paused') {
       this.resumeRun();
     }
+  }
+
+  /** Pause an active run when the tab/app is hidden. Other screens stay unchanged. */
+  private pauseWhenBackgrounded(): void {
+    if (this.disposed || this._state !== 'playing') return;
+    this.stateTransition('paused');
+    this.audio.stopMusic();
+    this.input.reset();
+    this.input.clearActions();
+    this.emit();
   }
 
   resumeRun(): void {
@@ -3593,6 +3614,7 @@ export class FridayGame {
     this.input.dispose();
     this.audio.dispose();
     this.unsubResize();
+    this.unsubVisibility();
     this.listeners.clear();
 
     const geos = new Set<THREE.BufferGeometry>();
