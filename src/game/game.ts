@@ -2071,6 +2071,11 @@ export class FridayGame {
     }
 
     if (this._state === 'victory') {
+      if (this.input.consumeAction('Space') || this.input.consumeAction('Enter')) {
+        this.startRun();
+        return;
+      }
+      this.input.clearActions();
       this.updateParticles(dt);
       this.updateLabels(dt);
       this.updateShockwaves(dt);

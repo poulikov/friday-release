@@ -700,7 +700,7 @@ export default function Home() {
                 <Swords size={18} /> Оружейная и заслуги ({snap.career.unlockedWeapons.length}/5)
               </button>
               <div className="two-col-btns">
-                <button type="button" className="cta-secondary" onClick={() => getGame()?.restartRun()}><RotateCcw size={18} /> Новая смена</button>
+                <button type="button" className="cta-secondary" data-game-start="" onClick={() => getGame()?.restartRun()}><RotateCcw size={18} /> Новая смена</button>
                 <button type="button" className="cta-secondary" onClick={() => getGame()?.backToTitle()}>В меню</button>
               </div>
             </div>
