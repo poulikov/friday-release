@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   Award,
   Bot,
@@ -91,6 +91,51 @@ function WeaponGlyph({ id, size = 24 }: { id: WeaponId; size?: number }) {
   }
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusableIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
+  );
+}
+
+function trapTabKey(e: ReactKeyboardEvent<HTMLElement>, root: HTMLElement | null): void {
+  if (e.key !== 'Tab' || !root) return;
+  const items = focusableIn(root);
+  if (items.length === 0) {
+    e.preventDefault();
+    root.focus();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey && (active === first || active === root)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+function useDialogFocus(open: boolean, dialogRef: RefObject<HTMLElement | null>, restoreRef: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    restoreRef.current = previouslyFocused;
+    const dialog = dialogRef.current;
+    const initial = dialog ? (focusableIn(dialog)[0] ?? dialog) : null;
+    initial?.focus();
+    return () => {
+      const restore = restoreRef.current;
+      restoreRef.current = null;
+      if (restore && document.contains(restore)) restore.focus();
+    };
+  }, [open, dialogRef, restoreRef]);
+}
+
 function statCards(snap: HudSnapshot) {
   return [
     { label: 'Счёт', value: snap.score.toLocaleString('ru-RU'), accent: 'lime' },
@@ -115,6 +160,10 @@ export default function Home() {
   const joyBaseRef = useRef<HTMLDivElement>(null);
   const pausedByHelp = useRef(false);
   const pausedByArsenal = useRef(false);
+  const helpDialogRef = useRef<HTMLElement>(null);
+  const arsenalDialogRef = useRef<HTMLElement>(null);
+  const helpRestoreRef = useRef<HTMLElement | null>(null);
+  const arsenalRestoreRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -161,6 +210,9 @@ export default function Home() {
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
   });
+
+  useDialogFocus(showHelp, helpDialogRef, helpRestoreRef);
+  useDialogFocus(showArsenal, arsenalDialogRef, arsenalRestoreRef);
 
   const openHelp = () => {
     const g = getGame();
@@ -318,7 +370,7 @@ export default function Home() {
               </div>
             </div>
 
-            <button className="cta-primary" type="button" onClick={() => getGame()?.startRun()}>
+            <button className="cta-primary" type="button" data-game-start="" onClick={() => getGame()?.startRun()}>
               <Play size={24} fill="currentColor" />
               <span>ВЫКАТИТЬ НА ПРОД</span>
               {!isTouch && <kbd>SPACE</kbd>}
@@ -603,7 +655,7 @@ export default function Home() {
               )}
             </div>
             <div className="modal-actions">
-              <button type="button" className="cta-primary compact" onClick={() => getGame()?.restartRun()}>
+              <button type="button" className="cta-primary compact" data-game-start="" onClick={() => getGame()?.restartRun()}>
                 <RotateCcw size={20} /> ЕЩЁ СМЕНУ {!isTouch && <kbd>SPACE</kbd>}
               </button>
               <button type="button" className="cta-secondary" onClick={openArsenal}>
@@ -659,11 +711,20 @@ export default function Home() {
       {/* Arsenal & Achievements modal */}
       {showArsenal && snap && career && (
         <div className="screen-layer modal-backdrop arsenal-backdrop" onClick={closeArsenal}>
-          <section className="modal-card arsenal-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Оружейная и заслуги">
+          <section
+            ref={arsenalDialogRef}
+            className="modal-card arsenal-modal"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => trapTabKey(e, arsenalDialogRef.current)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="arsenal-title"
+            tabIndex={-1}
+          >
             <div className="arsenal-head">
               <div>
                 <div className="modal-tag lime-tag">CAREER PROFILE · ПРОГРЕСС МЕЖДУ СМЕНАМИ</div>
-                <h2>Оружейная и заслуги</h2>
+                <h2 id="arsenal-title">Оружейная и заслуги</h2>
               </div>
               <button type="button" className="icon-btn" onClick={closeArsenal} aria-label="Закрыть оружейную">✕</button>
             </div>
@@ -786,9 +847,18 @@ export default function Home() {
       {/* Help modal */}
       {showHelp && (
         <div className="screen-layer modal-backdrop" onClick={closeHelp}>
-          <section className="modal-card help-card" onClick={(e) => e.stopPropagation()}>
+          <section
+            ref={helpDialogRef}
+            className="modal-card help-card"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => trapTabKey(e, helpDialogRef.current)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="help-title"
+            tabIndex={-1}
+          >
             <div className="help-head">
-              <h2>КАК НЕ УРОНИТЬ ПРОД</h2>
+              <h2 id="help-title">КАК НЕ УРОНИТЬ ПРОД</h2>
               <button type="button" className="icon-btn" onClick={closeHelp} aria-label="Закрыть справку">✕</button>
             </div>
             <ul className="help-list">

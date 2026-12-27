@@ -1103,6 +1103,7 @@ export class FridayGame {
 
   private stateTransition(next: ScreenState): void {
     this._state = next;
+    this.input.gameplayKeys = next === 'playing';
   }
 
   private clearFocus(): void {
