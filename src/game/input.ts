@@ -16,6 +16,25 @@ const KEYMAP: Record<string, ['x' | 'z', 1 | -1]> = {
   ArrowRight: ['x', 1],
 };
 
+const UI_CONTROL_SELECTOR =
+  'button, a[href], input, textarea, select, [role="button"], [role="dialog"], [tabindex]:not([tabindex="-1"])';
+
+function focusedUiControl(): HTMLElement | null {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return null;
+  if (el === document.body || el === document.documentElement) return null;
+  if (el instanceof HTMLCanvasElement) return null;
+  return el.closest(UI_CONTROL_SELECTOR) instanceof HTMLElement ? el : null;
+}
+
+function isGameStartControl(el: HTMLElement | null): boolean {
+  return !!el?.closest('[data-game-start]');
+}
+
+function isNavOrActivateKey(code: string): boolean {
+  return code === 'Tab' || code === 'Space' || code === 'Enter' || code.startsWith('Arrow');
+}
+
 export class Input {
   moveX = 0;
   moveZ = 0;
@@ -25,6 +44,8 @@ export class Input {
   mouseDown = false;
   /** When true (DOM modal open), keyboard hotkeys and movement are ignored. */
   blocked = false;
+  /** When true (active `playing` run), Tab / Space / arrows are game controls. */
+  gameplayKeys = false;
   readonly actions = new Set<string>();
   private held = new Set<string>();
   private joyX = 0;
@@ -49,9 +70,22 @@ export class Input {
     on<KeyboardEvent>(window, 'keydown', (e) => {
       if (this.blocked) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+
+      const ui = focusedUiControl();
+      const startControl = isGameStartControl(ui);
+      const uiWantsKey = !!ui && !startControl && isNavOrActivateKey(e.code);
+      const captureGameplay = this.gameplayKeys && !ui;
+      const captureMenuStart = !this.gameplayKeys && (!ui || startControl) && (e.code === 'Space' || e.code === 'Enter');
       const m = KEYMAP[e.code];
-      if (m || e.code === 'Space' || e.code === 'Tab' || e.code === 'ArrowUp' || e.code === 'ArrowDown') e.preventDefault();
+
+      if (!uiWantsKey) {
+        if (captureGameplay && (m || e.code === 'Space' || e.code === 'Tab')) e.preventDefault();
+        else if (captureMenuStart) e.preventDefault();
+        else if (this.gameplayKeys && m) e.preventDefault();
+      }
+
       if (e.repeat) return;
+      if (uiWantsKey) return;
       if (m) this.held.add(e.code);
       this.actions.add(e.code);
       this.recompute();
