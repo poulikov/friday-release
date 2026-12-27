@@ -4,6 +4,7 @@
  * - shake must decay while paused
  *
  * Usage: npm run build && node scripts/verify-jitter.mjs
+ * Headless by default (CI-safe). Set HEADED=1 to launch a visible browser.
  */
 import { chromium } from "playwright";
 import { createServer } from "node:http";
@@ -45,9 +46,10 @@ const fail = (msg) => {
 
 await new Promise((r) => server.listen(0, r));
 const port = server.address().port;
+const headed = process.env.HEADED === "1" || process.env.HEADED === "true";
 const browser = await chromium.launch({
-  headless: true,
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
+  headless: !headed,
+  args: ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-swiftshader"],
 });
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 const consoleErrors = [];
