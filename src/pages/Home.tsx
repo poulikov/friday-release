@@ -568,9 +568,21 @@ export default function Home() {
       {state === 'upgrade' && snap && (
         <div className="screen-layer modal-backdrop upgrade-backdrop">
           <div className="upgrade-header">
-            <div className="upgrade-kicker">ВОЛНА {snap.wave} ЗАЧИЩЕНА · +ОПЫТ КАРЬЕРЫ НАЧИСЛЕН</div>
-            <h2>Выбери апгрейд на прод</h2>
-            <p>+14 HP и кофе уже твои. {!isTouch && 'Жми 1, 2 или 3 — или ткни в карточку.'}</p>
+            <div className="upgrade-kicker">
+              {snap.bonusUpgrade
+                ? `БОНУСНЫЙ ВЫБОР · ВОЛНА ${snap.wave}`
+                : `ВОЛНА ${snap.wave} ЗАЧИЩЕНА · +ОПЫТ КАРЬЕРЫ НАЧИСЛЕН`}
+            </div>
+            {snap.bonusUpgrade && (
+              <div className="upgrade-bonus-badge" data-bonus-upgrade="true">Бонус за «Упавший сервис»</div>
+            )}
+            <h2>{snap.bonusUpgrade ? 'Бонусный апгрейд' : 'Выбери апгрейд на прод'}</h2>
+            <p>
+              {snap.bonusUpgrade
+                ? 'Сервис снова в строю — ещё один выбор на этой же волне.'
+                : '+14 HP и кофе уже твои.'}{' '}
+              {!isTouch && 'Жми 1, 2 или 3 — или ткни в карточку.'}
+            </p>
             <div className="threat-forecast" aria-label="Угрозы следующей волны">
               <span className="forecast-label">Волна {snap.wave + 1}:</span>
               {snap.nextWaveThreats.map((t) => (

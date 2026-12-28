@@ -49,6 +49,9 @@ jobs:
       - name: Verify jitter
         run: npm run verify-jitter
 
+      - name: Verify incidents
+        run: npm run verify-incidents
+
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
