@@ -1,6 +1,7 @@
 /**
- * Runtime check for incidents (#28 framework + #29 playable mechanics):
- * scheduler, auto-trigger, three objectives, rewards, penalty, 3D cleanup, pause freeze.
+ * Runtime check for incidents (#28 framework + #29 playable mechanics + #30 HUD/audio):
+ * scheduler, auto-trigger, three objectives, rewards, penalty, 3D cleanup, pause freeze,
+ * HUD banner, off-screen indicator, start/success/fail banners and SFX.
  *
  * Usage: npm run build && node scripts/verify-incidents.mjs
  */
@@ -154,6 +155,8 @@ let snap = await debug.incident();
 assert(snap.wave === 1, `expected wave 1, got ${snap.wave}`);
 assert(snap.phase === "idle" && snap.type === null, `wave 1 should not schedule an incident, got ${JSON.stringify(snap)}`);
 assert(meshCount(snap) === 0, `wave 1 should have no incident meshes, count=${meshCount(snap)}`);
+assert(snap.hud === null, "wave 1 snapshot must not expose an incident HUD");
+assert((await page.locator("[data-incident-hud='true']").count()) === 0, "wave 1 must not show the incident HUD banner");
 
 // Wave 2: exactly one incident scheduled, auto-trigger enabled
 await debug.jump(2);
@@ -173,6 +176,8 @@ for (const wave of [5, 10, 15]) {
   await page.waitForTimeout(250);
   snap = await debug.incident();
   assert(snap.phase === "idle" && snap.type === null, `boss wave ${wave} must stay incident-free, got ${JSON.stringify(snap)}`);
+  assert(snap.hud === null, `boss wave ${wave} snapshot must not expose an incident HUD`);
+  assert((await page.locator("[data-incident-hud='true']").count()) === 0, `boss wave ${wave} must not show the incident HUD banner`);
 }
 
 // Regular endless wave still schedules
@@ -603,8 +608,209 @@ snap = await debug.incident();
 assert(snap.wave === 3, `expected wave 3 after deploy leftover clear, got ${snap.wave}`);
 assert(meshCount(snap) === 0, "wave change should not carry incident meshes forward");
 
+// --- #30 HUD banner, direction indicator, banners, and SFX ---
+await page.evaluate(() => {
+  if (window.__incidentKeepAlive) clearInterval(window.__incidentKeepAlive);
+  window.__incidentKeepAlive = setInterval(() => {
+    const g = window.__fridayGame;
+    if (!g) return;
+    g.maxHp = 9999;
+    g.hp = 9999;
+    g.invuln = 8;
+    g.hitStop = 0;
+  }, 150);
+});
+await debug.lockFire(true);
+
+async function hudBanner() {
+  return page.evaluate(() => {
+    const el = document.querySelector("[data-incident-hud='true']");
+    if (!el) return null;
+    return {
+      title: el.querySelector("[data-incident-title='true']")?.textContent ?? "",
+      progress: el.querySelector("[data-incident-progress='true']")?.textContent ?? "",
+      reward: el.querySelector("[data-incident-reward='true']")?.textContent ?? "",
+      ratio: Number(el.querySelector("[data-incident-timer='true']")?.getAttribute("data-ratio") ?? "NaN"),
+      type: el.getAttribute("data-incident-type"),
+    };
+  });
+}
+
+async function waitForHud(label = "incident HUD banner") {
+  await waitUntil(async () => (await hudBanner()) !== null, 2500, label);
+}
+
+async function assertHudHidden(label) {
+  await page.waitForTimeout(180);
+  const banner = await hudBanner();
+  snap = await debug.incident();
+  assert(!banner, `${label}: HUD banner should be hidden, got ${JSON.stringify(banner)}`);
+  assert(snap.hud == null, `${label}: snapshot incident should be null, got ${JSON.stringify(snap.hud)}`);
+  assert(snap.indicatorVisible === false, `${label}: direction indicator should be hidden`);
+}
+
+async function waitForBannerTitle(title, timeoutMs = 5500) {
+  await waitUntil(async () => {
+    const current = await debug.incident();
+    if (current.bannerTitle === title) return true;
+    const text = await page.locator(".wave-banner-title").textContent().catch(() => "");
+    return text === title;
+  }, timeoutMs, `banner «${title}»`);
+}
+
+async function settleCamera() {
+  await page.waitForTimeout(750);
+}
+
+const REWARDS = {
+  service: "бонусный апгрейд + токены",
+  pipeline: "100% хотфикса + токены",
+  deploy: "+25 HP, +40% хотфикса + токены",
+};
+const TITLES = {
+  service: "Упавший сервис",
+  pipeline: "Сломанный пайплайн",
+  deploy: "Деплой на паузе",
+};
+
+await debug.jump(2);
+await page.waitForTimeout(200);
+await assertHudHidden("scheduled wave 2 before spawn");
+
+await debug.trigger("service");
+await parkAwayFromIncident();
+await waitForHud();
+await waitForBannerTitle(TITLES.service);
+snap = await debug.incident();
+let hud = await hudBanner();
+assert(hud.title === TITLES.service, `service HUD title mismatch: ${hud.title}`);
+assert(/^\d+\.\d \/ 3\.5 с$/.test(hud.progress), `service progress should look like "1.8 / 3.5 с", got ${hud.progress}`);
+assert(hud.reward === REWARDS.service, `service reward mismatch: ${hud.reward}`);
+assert(hud.ratio > 0.85 && hud.ratio <= 1, `service timer bar should start near full, ratio=${hud.ratio}`);
+assert(snap.lastIncidentSfx === "incidentStart", `service start should play incidentStart, got ${snap.lastIncidentSfx}`);
+assert(snap.hud?.title === TITLES.service && snap.hud?.rewardText === REWARDS.service, `snapshot HUD mismatch: ${JSON.stringify(snap.hud)}`);
+await waitUntil(async () => {
+  const current = await debug.incident();
+  return !current.bannerTitle;
+}, 5000, "start banner fade before HUD screenshot");
+await captureShot("incident_hud_banner.png");
+
+const ratioBefore = (await hudBanner()).ratio;
+await page.waitForTimeout(900);
+const ratioAfter = (await hudBanner()).ratio;
+assert(ratioAfter < ratioBefore - 0.02, `timer bar should shrink, before=${ratioBefore} after=${ratioAfter}`);
+
+await debug.pause();
+const pausedRatio = (await hudBanner()).ratio;
+const pausedHud = await hudBanner();
+assert(pausedHud, "HUD banner should stay visible while paused so the frozen timer is readable");
+await page.waitForTimeout(1100);
+const pausedRatioAfter = (await hudBanner()).ratio;
+assert(Math.abs(pausedRatioAfter - pausedRatio) < 0.001, `paused timer bar moved from ${pausedRatio} to ${pausedRatioAfter}`);
+await debug.pause();
+await page.waitForTimeout(500);
+assert((await hudBanner()).ratio < pausedRatio - 0.01, "timer bar should resume shrinking after pause");
+
+await debug.setPlayer(snap.spawnX, snap.spawnZ);
+await settleCamera();
+snap = await debug.incident();
+assert(snap.targetOnScreen === true, `service target should be clearly inside the viewport, got ${JSON.stringify({ x: snap.targetScreenX, y: snap.targetScreenY, on: snap.targetOnScreen })}`);
+assert(snap.indicatorVisible === false, "direction indicator must hide when the service zone is well inside the viewport");
+
+await debug.setPlayer(snap.spawnX >= 0 ? -20 : 20, snap.spawnZ >= 0 ? -20 : 20);
+await settleCamera();
+snap = await debug.incident();
+assert(snap.indicatorVisible === true, `direction indicator should appear when the service zone is near/off screen, target=(${snap.targetScreenX?.toFixed?.(1)}, ${snap.targetScreenY?.toFixed?.(1)})`);
+assert(snap.targetOnScreen === false, "parked camera should treat the service zone as near/off the screen edge");
+assert(snap.indicatorY >= 140 && snap.indicatorY <= 380, `direction indicator should sit in the playfield below the HUD and above the weapon dock, y=${snap.indicatorY}`);
+await captureShot("incident_direction_indicator.png");
+
+await debug.complete();
+await waitForBannerTitle("Инцидент закрыт");
+snap = await debug.incident();
+assert(snap.lastIncidentSfx === "incidentSuccess", `success should play incidentSuccess, got ${snap.lastIncidentSfx}`);
+assert((snap.bannerSubtitle ?? "").includes("бонусный апгрейд"), `success banner should summarize the reward, got ${snap.bannerSubtitle}`);
+await assertHudHidden("service success");
+
+await debug.jump(2);
+await debug.trigger("pipeline");
+await parkAwayFromIncident();
+await waitForHud();
+await waitForBannerTitle(TITLES.pipeline);
+hud = await hudBanner();
+snap = await debug.incident();
+assert(hud.title === TITLES.pipeline, `pipeline HUD title mismatch: ${hud.title}`);
+assert(/^\d+ \/ \d+ HP$/.test(hud.progress), `pipeline progress should look like "120 / 240 HP", got ${hud.progress}`);
+assert(hud.reward === REWARDS.pipeline, `pipeline reward mismatch: ${hud.reward}`);
+assert(snap.lastIncidentSfx === "incidentStart", `pipeline start should play incidentStart, got ${snap.lastIncidentSfx}`);
+await debug.failIncident();
+await waitForBannerTitle("Инцидент ушёл в прод");
+snap = await debug.incident();
+assert(snap.lastIncidentSfx === "incidentFail", `failure should play incidentFail, got ${snap.lastIncidentSfx}`);
+await assertHudHidden("pipeline failure");
+
+await debug.jump(3);
+await debug.trigger("deploy");
+await debug.setPlayer(-20, -20);
+await waitForHud();
+hud = await hudBanner();
+snap = await debug.incident();
+assert(hud.title === TITLES.deploy, `deploy HUD title mismatch: ${hud.title}`);
+assert(hud.progress === "0 / 3", `deploy progress should start at "0 / 3", got ${hud.progress}`);
+assert(hud.reward === REWARDS.deploy, `deploy reward mismatch: ${hud.reward}`);
+await debug.setPlayer(-20, -20);
+await settleCamera();
+snap = await debug.incident();
+assert(snap.indicatorVisible === true, "deploy indicator should point toward the nearest uncollected artifact when it is off-screen");
+const firstArt = snap.artifacts.find((art) => !art.collected);
+await debug.setPlayer(firstArt.x, firstArt.z);
+await page.waitForTimeout(220);
+await waitUntil(async () => ((await debug.incident()).artifactsCollected ?? 0) >= 1, 3000, "collect one deploy artifact");
+hud = await hudBanner();
+assert(hud.progress === "1 / 3", `deploy progress should become "1 / 3", got ${hud.progress}`);
+await debug.complete();
+await waitForBannerTitle("Инцидент закрыт");
+await assertHudHidden("deploy success");
+
+await debug.jump(2);
+await debug.trigger("service");
+await parkAwayFromIncident();
+await waitForHud();
+await debug.clearWave();
+await assertHudHidden("wave change");
+
+await debug.jump(2);
+await debug.trigger("pipeline");
+await parkAwayFromIncident();
+await waitForHud();
+await debug.start();
+await debug.lockFire(true);
+await assertHudHidden("restart");
+
+await debug.jump(2);
+await debug.trigger("deploy");
+await debug.setPlayer(-20, -20);
+await waitForHud();
+await debug.gameOver();
+await assertHudHidden("death");
+
+await debug.jump(2);
+await debug.trigger("service");
+await parkAwayFromIncident();
+await waitForHud();
+await debug.title();
+await assertHudHidden("menu exit");
+
+await debug.jump(4);
+await debug.trigger("pipeline");
+await parkAwayFromIncident();
+await waitForHud();
+await debug.clearWave();
+await debug.pick(0);
+await assertHudHidden("upgrade screen / next wave");
+
 if (consoleErrors.length) fail(`console error(s): ${consoleErrors[0]}`);
 
 await browser.close();
 server.close();
-console.log("VERIFY INCIDENTS OK: auto-spawn, three mechanics, rewards, penalty, visuals, and cleanup passed");
+console.log("VERIFY INCIDENTS OK: mechanics, HUD banner, direction indicator, banners, SFX, and cleanup passed");

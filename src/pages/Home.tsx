@@ -482,8 +482,30 @@ export default function Home() {
             </div>
           )}
 
+          {snap.incident && (state === 'playing' || state === 'paused') && (
+            <div
+              className={`incident-hud type-${snap.incident.type}`}
+              data-incident-hud="true"
+              data-incident-type={snap.incident.type}
+              data-incident-phase={snap.incident.phase}
+            >
+              <div className="incident-hud-top">
+                <strong data-incident-title="true">{snap.incident.title}</strong>
+                <span data-incident-progress="true">{snap.incident.progressText}</span>
+              </div>
+              <div className="incident-hud-reward" data-incident-reward="true">{snap.incident.rewardText}</div>
+              <div className="incident-hud-timer" aria-hidden="true">
+                <div
+                  data-incident-timer="true"
+                  data-ratio={snap.incident.timeRatio.toFixed(3)}
+                  style={{ width: `${Math.max(0, Math.min(1, snap.incident.timeRatio)) * 100}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {snap.banner && state === 'playing' && (
-            <div key={snap.banner.id} className={`wave-banner tone-${snap.banner.tone}`}>
+            <div key={snap.banner.id} className={`wave-banner tone-${snap.banner.tone}${snap.incident ? ' below-incident' : ''}`}>
               <div className="wave-banner-title">{snap.banner.title}</div>
               <div className="wave-banner-sub">{snap.banner.subtitle}</div>
             </div>

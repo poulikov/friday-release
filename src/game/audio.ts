@@ -18,7 +18,10 @@ export type SfxName =
   | 'boss'
   | 'win'
   | 'lose'
-  | 'ui';
+  | 'ui'
+  | 'incidentStart'
+  | 'incidentSuccess'
+  | 'incidentFail';
 
 const MUTE_KEY = 'fridayRelease.muted';
 
@@ -229,6 +232,21 @@ export class AudioSystem {
       case 'ui':
         void ctx;
         this.tone('sine', 660, 880, 0.055, 0.13, out);
+        break;
+      case 'incidentStart':
+        this.tone('square', 494, 740, 0.11, 0.15, out);
+        this.tone('triangle', 740, 988, 0.13, 0.13, out, 0.07);
+        this.noise(0.07, 0.1, 2600, 'bandpass', out);
+        break;
+      case 'incidentSuccess':
+        this.tone('sine', 523, 659, 0.11, 0.17, out);
+        this.tone('sine', 659, 784, 0.13, 0.16, out, 0.08);
+        this.tone('triangle', 784, 1175, 0.18, 0.15, out, 0.16);
+        break;
+      case 'incidentFail':
+        this.tone('sawtooth', 311, 147, 0.22, 0.2, out);
+        this.tone('square', 196, 98, 0.26, 0.14, out, 0.09);
+        this.noise(0.16, 0.14, 720, 'lowpass', out);
         break;
     }
   }

@@ -1,6 +1,6 @@
 /**
- * Incident framework and playable objectives for «Инциденты в проде» (#25 / #28 / #29).
- * HUD banner, off-screen arrow, and incident audio land in #30.
+ * Incident framework, playable objectives, and HUD copy for «Инциденты в проде»
+ * (#25 / #28 / #29 / #30).
  */
 
 import { ARENA_RADIUS } from './config';
@@ -15,6 +15,15 @@ export const INCIDENT_LABELS: Record<IncidentType, string> = {
   pipeline: 'Сломанный пайплайн',
   deploy: 'Деплой на паузе',
 };
+
+export const INCIDENT_REWARDS: Record<IncidentType, string> = {
+  service: 'бонусный апгрейд + токены',
+  pipeline: '100% хотфикса + токены',
+  deploy: '+25 HP, +40% хотфикса + токены',
+};
+
+export const INCIDENT_SUCCESS_TITLE = 'Инцидент закрыт';
+export const INCIDENT_FAIL_TITLE = 'Инцидент ушёл в прод';
 
 /** Incidents start on wave 2; wave 1 is the warm-up. */
 export const INCIDENT_MIN_WAVE = 2;

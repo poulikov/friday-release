@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GameLoop } from './engine';
 import { Input } from './input';
-import { AudioSystem } from './audio';
+import { AudioSystem, type SfxName } from './audio';
 import { CareerStore, WEAPONS, getWeaponSpec, type CareerView, type WeaponId } from './career';
 import {
   ARENA_RADIUS,
@@ -22,11 +22,15 @@ import {
   type UpgradeSpec,
 } from './config';
 import {
+  DEPLOY_ARTIFACT_COUNT,
   DEPLOY_COLLECT_RADIUS,
   DEPLOY_HEAL,
   DEPLOY_HOTFIX,
   INCIDENTS_AUTO_ENABLED,
+  INCIDENT_FAIL_TITLE,
   INCIDENT_LABELS,
+  INCIDENT_REWARDS,
+  INCIDENT_SUCCESS_TITLE,
   INCIDENT_TOKEN_BURST,
   INCIDENT_TOKEN_VALUE,
   PIPELINE_MINI_MAX,
@@ -82,6 +86,15 @@ export interface BannerInfo {
   tone: 'lime' | 'coral' | 'cyan';
 }
 
+export interface HudIncident {
+  type: IncidentType;
+  title: string;
+  progressText: string;
+  rewardText: string;
+  timeRatio: number;
+  phase: IncidentPhase;
+}
+
 export interface HudSnapshot {
   state: ScreenState;
   difficulty: DifficultyId;
@@ -128,6 +141,7 @@ export interface HudSnapshot {
   runUnlocks: string[];
   nextWaveThreats: { text: string; fresh: boolean }[];
   bonusUpgrade: boolean;
+  incident: HudIncident | null;
 }
 
 interface ThermalVent {
@@ -561,6 +575,17 @@ export class FridayGame {
   private deployArtifactMeshes: (THREE.Mesh | null)[] = [];
   private deployArtifactRings: (THREE.Mesh | null)[] = [];
   private pipelineHitUids = new Set<number>();
+  private lastIncidentSfx: SfxName | null = null;
+  private incidentSfxLog: SfxName[] = [];
+  private incidentIndicator = {
+    visible: false,
+    x: 0,
+    y: 0,
+    angle: 0,
+    targetX: 0,
+    targetY: 0,
+    targetOnScreen: false,
+  };
   private pendingBombBlasts: PendingBombBlast[] = [];
   private pendingBanners: { title: string; sub: string; tone: 'lime' | 'coral' | 'cyan' }[] = [];
   private onBeforeUnload = () => { this.career.save(); };
@@ -883,7 +908,36 @@ export class FridayGame {
       runUnlocks: this.runUnlocks.slice(-6),
       nextWaveThreats: this.forecastWaveThreats(this.wave + 1),
       bonusUpgrade: this.bonusUpgradePick,
+      incident: this.hudIncident(),
     };
+  }
+
+  private hudIncident(): HudIncident | null {
+    if (this.incidentPhase !== 'active' || !this.incidentType) return null;
+    if (this._state !== 'playing' && this._state !== 'paused') return null;
+    if (!shouldScheduleIncident(this.wave)) return null;
+    const duration = incidentTimerFor(this.incidentType);
+    const timeRatio = duration > 0 ? Math.max(0, Math.min(1, this.incidentTimer / duration)) : 0;
+    return {
+      type: this.incidentType,
+      title: INCIDENT_LABELS[this.incidentType],
+      progressText: this.incidentProgressText(),
+      rewardText: INCIDENT_REWARDS[this.incidentType],
+      timeRatio,
+      phase: this.incidentPhase,
+    };
+  }
+
+  private incidentProgressText(): string {
+    if (this.incidentType === 'service') {
+      return `${this.incidentHoldProgress.toFixed(1)} / ${SERVICE_HOLD_DURATION.toFixed(1)} с`;
+    }
+    if (this.incidentType === 'pipeline') {
+      return `${Math.max(0, Math.ceil(this.pipelineHp))} / ${Math.round(this.pipelineMaxHp)} HP`;
+    }
+    let collected = 0;
+    for (const art of this.incidentArtifacts) if (art.collected) collected++;
+    return `${collected} / ${DEPLOY_ARTIFACT_COUNT}`;
   }
 
   private forecastWaveThreats(w: number): { text: string; fresh: boolean }[] {
@@ -1144,6 +1198,7 @@ export class FridayGame {
   debugJumpToWave(n: number): void {
     if (this._state !== 'playing') this.startRun();
     this.bannerTimer = 0;
+    this.pendingBanners = [];
     this.clearActiveThreats();
     this.wave = Math.max(1, Math.floor(n));
     this.endless = n > VICTORY_WAVE;
@@ -1225,6 +1280,17 @@ export class FridayGame {
     hotfix: number;
     playerX: number;
     playerZ: number;
+    hud: HudIncident | null;
+    indicatorVisible: boolean;
+    indicatorX: number;
+    indicatorY: number;
+    targetScreenX: number;
+    targetScreenY: number;
+    targetOnScreen: boolean;
+    lastIncidentSfx: SfxName | null;
+    incidentSfxLog: SfxName[];
+    bannerTitle: string | null;
+    bannerSubtitle: string | null;
   } {
     let miniCount = 0;
     for (const e of this.enemies) if (e.isMini) miniCount++;
@@ -1267,6 +1333,17 @@ export class FridayGame {
       hotfix: this.hotfix,
       playerX: this.px,
       playerZ: this.pz,
+      hud: this.hudIncident(),
+      indicatorVisible: this.incidentIndicator.visible,
+      indicatorX: this.incidentIndicator.x,
+      indicatorY: this.incidentIndicator.y,
+      targetScreenX: this.incidentIndicator.targetX,
+      targetScreenY: this.incidentIndicator.targetY,
+      targetOnScreen: this.incidentIndicator.targetOnScreen,
+      lastIncidentSfx: this.lastIncidentSfx,
+      incidentSfxLog: this.incidentSfxLog.slice(),
+      bannerTitle: this.bannerTimer > 0 ? this.bannerData?.title ?? null : null,
+      bannerSubtitle: this.bannerTimer > 0 ? this.bannerData?.subtitle ?? null : null,
     };
   }
 
@@ -2910,6 +2987,9 @@ export class FridayGame {
     this.pendingElitePenalty = false;
     this.elitePenaltyAppliedThisWave = false;
     this.lastNormalIncidentType = null;
+    this.lastIncidentSfx = null;
+    this.incidentSfxLog = [];
+    this.hideIncidentIndicator();
   }
 
   private beginWaveIncident(): void {
@@ -2965,6 +3045,9 @@ export class FridayGame {
       }
     }
     this.spawnIncidentVisuals();
+    this.playIncidentSfx('incidentStart');
+    this.announceIncident(INCIDENT_LABELS[this.incidentType], INCIDENT_REWARDS[this.incidentType], 'cyan');
+    this.hideIncidentIndicator();
   }
 
   private completeIncident(): void {
@@ -2982,6 +3065,9 @@ export class FridayGame {
     }
     this.spawnIncidentTokens(rewardX, rewardZ);
     this.clearIncidentVisuals();
+    this.playIncidentSfx('incidentSuccess');
+    this.announceIncident(INCIDENT_SUCCESS_TITLE, type ? INCIDENT_REWARDS[type] : '', 'lime');
+    this.hideIncidentIndicator();
   }
 
   private failIncident(): void {
@@ -2990,6 +3076,29 @@ export class FridayGame {
     this.incidentTimer = 0;
     this.pendingElitePenalty = true;
     this.clearIncidentVisuals();
+    this.playIncidentSfx('incidentFail');
+    this.announceIncident(INCIDENT_FAIL_TITLE, 'В следующей волне выйдет золотая элита', 'coral');
+    this.hideIncidentIndicator();
+  }
+
+  private playIncidentSfx(name: 'incidentStart' | 'incidentSuccess' | 'incidentFail'): void {
+    this.lastIncidentSfx = name;
+    this.incidentSfxLog.push(name);
+    if (this.incidentSfxLog.length > 24) this.incidentSfxLog.shift();
+    this.audio.sfx(name);
+  }
+
+  private announceIncident(title: string, sub: string, tone: 'lime' | 'coral' | 'cyan'): void {
+    if (this.bannerTimer > 0.15 || this.pendingBanners.length > 0) {
+      this.pendingBanners.push({ title, sub, tone });
+    } else {
+      this.showBanner(title, sub, tone, 3.0);
+    }
+  }
+
+  private hideIncidentIndicator(): void {
+    this.incidentIndicator.visible = false;
+    this.incidentIndicator.targetOnScreen = false;
   }
 
   private resolveIncidentOnWaveClear(): void {
@@ -4251,7 +4360,7 @@ export class FridayGame {
       ctx.fillStyle = l.color;
       ctx.fillText(l.text, sx, sy);
     }
-    if (this._state === 'playing') {
+    if (this._state === 'playing' || this._state === 'paused') {
       ctx.font = '800 22px "JetBrains Mono", monospace';
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
@@ -4284,6 +4393,9 @@ export class FridayGame {
           ctx.fillRect(sx - barW / 2, sy - barH / 2, barW * pct, barH);
         }
       }
+      this.drawIncidentDirectionIndicator(ctx, w, h);
+    } else {
+      this.hideIncidentIndicator();
     }
     ctx.globalAlpha = 1;
 
@@ -4308,6 +4420,114 @@ export class FridayGame {
       ctx.arc(mx, my, 3, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  private incidentHudTarget(): { x: number; z: number } | null {
+    if (this.incidentPhase !== 'active' || !this.incidentType) return null;
+    if (!shouldScheduleIncident(this.wave)) return null;
+    if (this.incidentType === 'deploy') {
+      let best: { x: number; z: number } | null = null;
+      let bestD = Infinity;
+      for (const art of this.incidentArtifacts) {
+        if (art.collected) continue;
+        const d = Math.hypot(this.px - art.x, this.pz - art.z);
+        if (d < bestD) {
+          bestD = d;
+          best = art;
+        }
+      }
+      return best;
+    }
+    return { x: this.incidentSpawnX, z: this.incidentSpawnZ };
+  }
+
+  private drawIncidentDirectionIndicator(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const target = this.incidentHudTarget();
+    if (!target) {
+      this.hideIncidentIndicator();
+      return;
+    }
+
+    this.tmpVec.set(target.x, 1.4, target.z).project(this.camera);
+    const behind = this.tmpVec.z > 1 || this.tmpVec.z < -1;
+    let ndcX = this.tmpVec.x;
+    let ndcY = this.tmpVec.y;
+    if (this.tmpVec.z > 1) {
+      ndcX = -ndcX;
+      ndcY = -ndcY;
+    }
+    const sx = (ndcX * 0.5 + 0.5) * w;
+    const sy = (-ndcY * 0.5 + 0.5) * h;
+    this.incidentIndicator.targetX = sx;
+    this.incidentIndicator.targetY = sy;
+
+    const padX = 92;
+    const padTop = h <= 700 || w <= 680 ? 188 : 156;
+    const padBottom = w <= 820 ? 208 : 176;
+    const clearlyInside =
+      !behind &&
+      sx >= padX &&
+      sx <= w - padX &&
+      sy >= padTop &&
+      sy <= h - padBottom;
+    this.incidentIndicator.targetOnScreen = clearlyInside;
+    if (clearlyInside) {
+      this.incidentIndicator.visible = false;
+      return;
+    }
+
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    let dx = sx - cx;
+    let dy = sy - cy;
+    if (Math.hypot(dx, dy) < 0.001) {
+      dx = 0;
+      dy = -1;
+    }
+    const minX = 42;
+    const maxX = w - 42;
+    const minY = padTop - 6;
+    const maxY = h - padBottom + 10;
+    let t = Infinity;
+    if (dx > 0) t = Math.min(t, (maxX - cx) / dx);
+    else if (dx < 0) t = Math.min(t, (minX - cx) / dx);
+    if (dy > 0) t = Math.min(t, (maxY - cy) / dy);
+    else if (dy < 0) t = Math.min(t, (minY - cy) / dy);
+    if (!Number.isFinite(t) || t <= 0) t = 1;
+    const ix = cx + dx * t;
+    const iy = cy + dy * t;
+    const angle = Math.atan2(dy, dx);
+
+    this.incidentIndicator.visible = true;
+    this.incidentIndicator.x = ix;
+    this.incidentIndicator.y = iy;
+    this.incidentIndicator.angle = angle;
+
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.rotate(angle);
+    ctx.globalAlpha = 0.98;
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(6, 14, 24, 0.78)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(22, 0);
+    ctx.lineTo(-13, 14);
+    ctx.lineTo(-6, 0);
+    ctx.lineTo(-13, -14);
+    ctx.closePath();
+    ctx.fillStyle = '#33e6dc';
+    ctx.strokeStyle = '#ffd43b';
+    ctx.lineWidth = 2.8;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-18, 0, 4.6, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffa928';
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   dispose(): void {
