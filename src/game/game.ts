@@ -52,6 +52,16 @@ import {
   type IncidentType,
 } from './incidents';
 import {
+  EVOLUTIONS,
+  getEvolutionById,
+  getEvolutionForUpgrade,
+  getEvolutionForWeapon,
+  getEvolutionProgress,
+  isEvolutionActive,
+  isEvolutionUnlockMet,
+  type EvolutionId,
+} from './evolutions';
+import {
   buildBossRig,
   buildCoffeeGeometry,
   buildCompanionDroneGeometry,
@@ -526,6 +536,7 @@ export class FridayGame {
   private bossName = 'Легаси-Монолит';
 
   private upgrades: Partial<Record<UpgradeKey, number>> = {};
+  private unlockedEvolutions = new Set<EvolutionId>();
   private currentChoices: UpgradeSpec[] = [];
   private crashReason = '';
   private crashKiller = '';
@@ -1074,6 +1085,7 @@ export class FridayGame {
     this.shotsFired = 0;
     this.runTime = 0;
     this.upgrades = {};
+    this.resetEvolutions();
     this.invuln = 1.0;
     this.dashCooldown = 0;
     this.dashTimer = 0;
@@ -1448,6 +1460,77 @@ export class FridayGame {
     this.upgrades.magnet = Math.max(0, Math.floor(level));
   }
 
+  debugSetUpgradeLevel(key: UpgradeKey, level: number): void {
+    if (!UPGRADES.some((upgrade) => upgrade.key === key)) return;
+    if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') this.startRun();
+    this.upgrades[key] = Math.max(0, Math.floor(level));
+    this.tryUnlockEvolutionForUpgrade(key);
+    this.emit();
+  }
+
+  debugApplyUpgrade(key: UpgradeKey): void {
+    if (!UPGRADES.some((upgrade) => upgrade.key === key)) return;
+    if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') this.startRun();
+    this.applyUpgrade(key);
+    this.emit();
+  }
+
+  debugUnlockEvolution(id: EvolutionId): void {
+    if (!getEvolutionById(id)) return;
+    if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') this.startRun();
+    this.unlockedEvolutions.add(id);
+    this.emit();
+  }
+
+  isWeaponEvolutionActive(weaponId: WeaponId): boolean {
+    const evolution = getEvolutionForWeapon(weaponId);
+    if (!evolution) return false;
+    return isEvolutionActive(evolution.id, this.unlockedEvolutions, this.career.data.equippedWeapon);
+  }
+
+  debugEvolutionSnapshot(): {
+    unlocked: EvolutionId[];
+    active: EvolutionId | null;
+    equippedWeapon: WeaponId;
+    evolutions: {
+      id: EvolutionId;
+      weaponId: WeaponId;
+      upgradeKey: UpgradeKey;
+      name: string;
+      shortDescription: string;
+      level: number;
+      maxLevel: number;
+      unlocked: boolean;
+      active: boolean;
+      unlockReady: boolean;
+    }[];
+  } {
+    const equippedWeapon = this.career.data.equippedWeapon;
+    const evolutions = EVOLUTIONS.map((evolution) => {
+      const progress = getEvolutionProgress(evolution.upgradeKey, this.upgrades[evolution.upgradeKey] ?? 0);
+      const unlocked = this.unlockedEvolutions.has(evolution.id);
+      return {
+        id: evolution.id,
+        weaponId: evolution.weaponId,
+        upgradeKey: evolution.upgradeKey,
+        name: evolution.name,
+        shortDescription: evolution.shortDescription,
+        level: progress.level,
+        maxLevel: progress.maxLevel,
+        unlocked,
+        active: isEvolutionActive(evolution.id, this.unlockedEvolutions, equippedWeapon),
+        unlockReady: progress.unlocked,
+      };
+    });
+    const activeEvolution = evolutions.find((evolution) => evolution.active) ?? null;
+    return {
+      unlocked: EVOLUTIONS.filter((evolution) => this.unlockedEvolutions.has(evolution.id)).map((evolution) => evolution.id),
+      active: activeEvolution?.id ?? null,
+      equippedWeapon,
+      evolutions,
+    };
+  }
+
   debugLockFire(locked: boolean): void {
     this.debugFireLocked = locked;
     this.fireCd = locked ? 999 : 0;
@@ -1500,6 +1583,7 @@ export class FridayGame {
     this.currentChoices = [];
     this.bannerTimer = 0;
     this.resetIncidentRunState();
+    this.resetEvolutions();
     // Death hides the player mesh — always restore it whenever the world is cleared/restarted
     this.playerRig.root.visible = true;
     this.playerRig.body.visible = true;
@@ -1567,8 +1651,22 @@ export class FridayGame {
     return Math.min(8, 1 + Math.floor(this.combo / 8));
   }
 
+  private resetEvolutions(): void {
+    this.unlockedEvolutions.clear();
+  }
+
+  private tryUnlockEvolutionForUpgrade(key: UpgradeKey): void {
+    const evolution = getEvolutionForUpgrade(key);
+    if (!evolution) return;
+    if (this.unlockedEvolutions.has(evolution.id)) return;
+    const level = this.upgrades[key] ?? 0;
+    if (!isEvolutionUnlockMet(key, level)) return;
+    this.unlockedEvolutions.add(evolution.id);
+  }
+
   private applyUpgrade(key: UpgradeKey): void {
     this.upgrades[key] = (this.upgrades[key] ?? 0) + 1;
+    this.tryUnlockEvolutionForUpgrade(key);
     if (key === 'maxhp') {
       this.maxHp += 25;
       this.hp = Math.min(this.maxHp, this.hp + 35);
