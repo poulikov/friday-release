@@ -1787,6 +1787,7 @@ export class FridayGame {
     waveQuota: number;
     bossHp: number;
     bossMaxHp: number;
+    bossActive: boolean;
     state: ScreenState;
   } {
     return {
@@ -1815,6 +1816,7 @@ export class FridayGame {
       waveQuota: this.waveQuota,
       bossHp: this.bossHp,
       bossMaxHp: this.bossMaxHp,
+      bossActive: this.bossActive,
       state: this._state,
     };
   }
