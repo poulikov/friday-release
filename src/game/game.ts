@@ -115,7 +115,10 @@ import {
   buildEnemyBulletGeometry,
   applyEnvironmentTheme,
   buildEnvironment,
+  buildGateGeometry,
   buildKeycapGeometry,
+  buildProdColumnGeometry,
+  buildServerRackGeometry,
   buildMergeGeometry,
   buildNullBugGeometry,
   buildPipelineNodeGeometry,
@@ -132,12 +135,53 @@ import {
   type PlayerRig,
 } from './models';
 import {
+  BOSS_COVER_RADIUS,
+  CONVEYOR_INTERVAL,
+  CONVEYOR_WARN_DURATION,
+  COVER_SPAWN_CLEARANCE,
+  ENEMY_BULLET_COVER_RADIUS,
+  GATE_ENTER_RADIUS,
+  GATE_TIMEOUT,
+  GATES,
+  PLAYER_COVER_RADIUS,
+  SCANNER_ACTIVE_DURATION,
+  SCANNER_DAMAGE,
+  SCANNER_INTERVAL,
+  SCANNER_WARN_DURATION,
+  SECTOR_ACTIVE_DURATION,
+  SECTOR_DAMAGE,
+  SECTOR_INTERVAL,
+  SECTOR_TICK,
+  SECTOR_WARN_DURATION,
   STAGE_TRANSITION_DURATION,
+  URGENT_PATCH_HP_MUL,
+  URGENT_PATCH_SPAWN_INTERVAL_MUL,
+  conveyorPush,
+  coversForStage,
+  firstScannerDelayForWave,
+  getGate,
   getStage,
+  isGateId,
   isStageId,
   lerpStageTheme,
+  nearestGate,
+  nextStageAfterWave,
+  pickDisabledSector,
+  pickScannerBeam,
+  placeGates,
+  pointHitsAnyCover,
+  pointHitsScannerBeam,
+  resolveCoverCollision,
+  sectorIndexAt,
+  shouldOpenGatesAfterWave,
   stageIdForWave,
   stageOrdinal,
+  steerAroundCovers,
+  type ConveyorLane,
+  type CoverObstacle,
+  type GateId,
+  type GatePlacement,
+  type ScannerBeam,
   type StageId,
   type StageVisualTheme,
 } from './stages';
@@ -256,6 +300,27 @@ export interface HudSnapshot {
   stageOrdinal: number;
   stageStartWave: number;
   stageEndWave: number | null;
+  environmentObjects: HudEnvironmentObject[];
+  gatePhase: boolean;
+  gates: HudGate[];
+  selectedGate: GateId | null;
+  activeGateEffect: GateId | null;
+  freeReroll: boolean;
+}
+
+export interface HudEnvironmentObject {
+  kind: 'rack' | 'column' | 'scanner' | 'sector' | 'conveyor';
+  x: number;
+  z: number;
+  active: boolean;
+  warning: boolean;
+}
+
+export interface HudGate {
+  id: GateId;
+  name: string;
+  x: number;
+  z: number;
 }
 
 interface ThermalVent {
@@ -547,6 +612,37 @@ export class FridayGame {
   private stageAppliedTheme: StageVisualTheme = getStage('dev').visualTheme;
   private stageTransitionElapsed = STAGE_TRANSITION_DURATION;
   private stageTransitionActive = false;
+  private covers: CoverObstacle[] = [];
+  private rackCoverMesh: THREE.InstancedMesh;
+  private columnCoverMesh: THREE.InstancedMesh;
+  private scannerWarnMesh: THREE.Mesh;
+  private scannerBeamMesh: THREE.Mesh;
+  private sectorMeshes: THREE.Mesh[] = [];
+  private conveyorMeshes: THREE.Mesh[] = [];
+  private gateMeshes: THREE.Mesh[] = [];
+  private gatePhase = false;
+  private gates: GatePlacement[] = [];
+  private selectedGate: GateId | null = null;
+  private activeGateEffect: GateId | null = null;
+  private freeReroll = false;
+  private gateTimer = 0;
+  private gateBonusUpgradePick = false;
+  private scannerCd = 0;
+  private scannerPhase: 'idle' | 'warn' | 'active' = 'idle';
+  private scannerTimer = 0;
+  private scannerBeam: ScannerBeam | null = null;
+  private scannerHitThisPass = false;
+  private sectorCd = 0;
+  private sectorPhase: 'idle' | 'warn' | 'active' = 'idle';
+  private sectorTimer = 0;
+  private sectorIndex = -1;
+  private lastSectorIndex: number | null = null;
+  private sectorTickCd = 0;
+  private conveyorLanes: ConveyorLane[] = [
+    { axis: 'x', dir: 1, warning: false },
+    { axis: 'z', dir: 1, warning: false },
+  ];
+  private conveyorTimers = [CONVEYOR_INTERVAL, CONVEYOR_INTERVAL];
   private playerRig: PlayerRig;
   private bossRig: BossRig;
   private duckMeshes: THREE.Mesh[] = [];
@@ -795,6 +891,71 @@ export class FridayGame {
 
     this.env = buildEnvironment('dev');
     this.scene.add(this.env.group);
+    this.rackCoverMesh = this.makeInstanced(
+      buildServerRackGeometry(),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.28, emissive: 0x123018, emissiveIntensity: 0.35 }),
+      4,
+    );
+    this.columnCoverMesh = this.makeInstanced(
+      buildProdColumnGeometry(),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.32, emissive: 0x3a0810, emissiveIntensity: 0.55 }),
+      4,
+    );
+    this.scannerWarnMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0xd4ff4a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    this.scannerWarnMesh.rotation.x = -Math.PI / 2;
+    this.scannerWarnMesh.visible = false;
+    this.scene.add(this.scannerWarnMesh);
+    this.scannerBeamMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0xf4ffe0, transparent: true, opacity: 0.72, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.scannerBeamMesh.rotation.x = -Math.PI / 2;
+    this.scannerBeamMesh.visible = false;
+    this.scene.add(this.scannerBeamMesh);
+    for (let i = 0; i < 4; i++) {
+      const geo = new THREE.CircleGeometry(ARENA_RADIUS, 28, (i * Math.PI) / 2 - Math.PI / 4, Math.PI / 2);
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color: 0xffb020, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      mesh.position.y = 0.04;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.sectorMeshes.push(mesh);
+    }
+    for (let i = 0; i < 2; i++) {
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(i === 0 ? ARENA_RADIUS * 2 : 4, i === 0 ? 4 : ARENA_RADIUS * 2),
+        new THREE.MeshBasicMaterial({ color: 0xffd43b, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = 0.05;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.conveyorMeshes.push(mesh);
+    }
+    const gateGeo = buildGateGeometry();
+    for (let i = 0; i < 2; i++) {
+      const mesh = new THREE.Mesh(
+        gateGeo,
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.32,
+          metalness: 0.25,
+          emissive: i === 0 ? 0xff4b63 : 0x33e6dc,
+          emissiveIntensity: 0.85,
+          transparent: true,
+          opacity: 0.95,
+        }),
+      );
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.gateMeshes.push(mesh);
+    }
     this.resetStageToDev();
 
     for (let i = 0; i < 12; i++) {
@@ -1115,7 +1276,7 @@ export class FridayGame {
           : { kind: 'upgrade' as const, upgrade: choice.upgrade }
       )),
       rerollCost: rerollCostForCount(this.upgradeRerolls),
-      rerollAvailable: this._state === 'upgrade' && this.tokenWallet >= rerollCostForCount(this.upgradeRerolls),
+      rerollAvailable: this._state === 'upgrade' && (this.freeReroll || this.tokenWallet >= rerollCostForCount(this.upgradeRerolls)),
       rerollCount: this.upgradeRerolls,
       debts: this.hudDealDebts(),
       dashCharges: this.dashCharges,
@@ -1126,6 +1287,12 @@ export class FridayGame {
       stageOrdinal: stageOrdinal(this.stageId),
       stageStartWave: getStage(this.stageId).startWave,
       stageEndWave: getStage(this.stageId).endWave,
+      environmentObjects: this.hudEnvironmentObjects(),
+      gatePhase: this.gatePhase,
+      gates: this.gates.map((gate) => ({ id: gate.id, name: getGate(gate.id).name, x: gate.x, z: gate.z })),
+      selectedGate: this.selectedGate,
+      activeGateEffect: this.activeGateEffect,
+      freeReroll: this.freeReroll,
     };
   }
 
@@ -1494,26 +1661,27 @@ export class FridayGame {
     }
 
     this.bonusUpgradePick = false;
-    this.wave++;
-    this.prepareWave();
-    this.stateTransition('playing');
-    this.input.clearActions();
-    this.audio.setIntensity(Math.min(1, 0.18 + this.wave * 0.07), false);
-    this.audio.sfx('wave');
-    const title = isBossWave(this.wave) ? `БОСС · ВОЛНА ${this.wave}` : `ВОЛНА ${this.wave}`;
-    const sub = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, this.wave - 1)] ?? 'Серверная ночь продолжается';
-    const tone = isBossWave(this.wave) ? 'coral' : 'lime';
-    if (this.bannerTimer > 0.15 || this.pendingBanners.length > 0) {
-      this.pendingBanners.push({ title, sub, tone });
-    } else {
-      this.showBanner(title, sub, tone, 3.0);
+    if (this.gateBonusUpgradePick) {
+      this.gateBonusUpgradePick = false;
+      this.beginWaveAfterGate();
+      return;
     }
-    this.clearFocus();
-    this.emit();
+    if (shouldOpenGatesAfterWave(this.wave, this.endless)) {
+      this.openGateSelection();
+      return;
+    }
+    this.beginNextWave();
   }
 
   rerollUpgrades(): void {
     if (this._state !== 'upgrade') return;
+    if (this.freeReroll) {
+      this.freeReroll = false;
+      this.currentChoices = this.buildUpgradeChoices(this.upgradeScreenOffersDeal);
+      this.audio.sfx('reroll');
+      this.emit();
+      return;
+    }
     const cost = rerollCostForCount(this.upgradeRerolls);
     if (this.tokenWallet < cost) return;
     this.tokenWallet -= cost;
@@ -1534,6 +1702,7 @@ export class FridayGame {
   debugSetStage(id: string): void {
     if (!isStageId(id)) return;
     this.beginStageChange(id, true);
+    this.syncEnvironmentToStage();
     this.emit();
   }
 
@@ -1573,11 +1742,119 @@ export class FridayGame {
     this.wave = Math.max(1, Math.floor(n));
     this.endless = n > VICTORY_WAVE;
     this.resetIncidentRunState();
+    this.clearGateRuntime(true);
     this.prepareWave();
     this.waveSpawnDelay = 0.05;
     this.bossSpawned = false;
     this.stateTransition('playing');
     this.emit();
+  }
+
+  debugStartScanner(): void {
+    if (this._state !== 'playing') this.startRun();
+    if (this.stageId !== 'staging') this.debugSetStage('staging');
+    this.scannerBeam = pickScannerBeam(this.rand);
+    this.scannerPhase = 'warn';
+    this.scannerTimer = SCANNER_WARN_DURATION;
+    this.scannerHitThisPass = false;
+    this.syncEnvironmentVisuals();
+    this.emit();
+  }
+
+  debugStartSector(index?: number): void {
+    if (this._state !== 'playing') this.startRun();
+    if (this.stageId !== 'preprod') this.debugSetStage('preprod');
+    const next = index == null ? pickDisabledSector(this.rand, this.lastSectorIndex) : ((Math.floor(index) % 4) + 4) % 4;
+    this.sectorIndex = next;
+    this.lastSectorIndex = next;
+    this.sectorPhase = 'warn';
+    this.sectorTimer = SECTOR_WARN_DURATION;
+    this.syncEnvironmentVisuals();
+    this.emit();
+  }
+
+  debugStartConveyor(): void {
+    if (this._state !== 'playing') this.startRun();
+    if (this.stageId !== 'preprod') this.debugSetStage('preprod');
+    this.conveyorTimers = [CONVEYOR_WARN_DURATION, CONVEYOR_WARN_DURATION];
+    for (const lane of this.conveyorLanes) lane.warning = true;
+    this.syncEnvironmentVisuals();
+    this.emit();
+  }
+
+  debugCoverPositions(): { x: number; z: number; yaw: number; halfW: number; halfD: number }[] {
+    return this.covers.map((cover) => ({
+      x: cover.x,
+      z: cover.z,
+      yaw: cover.yaw,
+      halfW: cover.halfW,
+      halfD: cover.halfD,
+    }));
+  }
+
+  debugGatePositions(): { id: GateId; x: number; z: number }[] {
+    return this.gates.map((gate) => ({ id: gate.id, x: gate.x, z: gate.z }));
+  }
+
+  debugOpenGatePhase(): void {
+    if (this._state !== 'playing' && this._state !== 'upgrade' && this._state !== 'paused') this.startRun();
+    this.openGateSelection();
+  }
+
+  debugEnterGate(id: string): void {
+    if (!isGateId(id)) return;
+    if (!this.gatePhase) this.debugOpenGatePhase();
+    this.enterGate(id);
+  }
+
+  debugGateSnapshot(): {
+    gatePhase: boolean;
+    gates: { id: GateId; name: string; x: number; z: number }[];
+    selectedGate: GateId | null;
+    activeGateEffect: GateId | null;
+    freeReroll: boolean;
+    gateTimer: number;
+    scannerPhase: 'idle' | 'warn' | 'active';
+    sectorPhase: 'idle' | 'warn' | 'active';
+    sectorIndex: number;
+    conveyorLanes: ConveyorLane[];
+    covers: { x: number; z: number }[];
+    hp: number;
+    dashTimer: number;
+    invuln: number;
+    px: number;
+    pz: number;
+    eBulletCount: number;
+    state: ScreenState;
+    wave: number;
+    stageId: StageId;
+  } {
+    return {
+      gatePhase: this.gatePhase,
+      gates: this.gates.map((gate) => ({ id: gate.id, name: getGate(gate.id).name, x: gate.x, z: gate.z })),
+      selectedGate: this.selectedGate,
+      activeGateEffect: this.activeGateEffect,
+      freeReroll: this.freeReroll,
+      gateTimer: this.gateTimer,
+      scannerPhase: this.scannerPhase,
+      sectorPhase: this.sectorPhase,
+      sectorIndex: this.sectorIndex,
+      conveyorLanes: this.conveyorLanes.map((lane) => ({ ...lane })),
+      covers: this.covers.map((cover) => ({ x: cover.x, z: cover.z })),
+      hp: this.hp,
+      dashTimer: this.dashTimer,
+      invuln: this.invuln,
+      px: this.px,
+      pz: this.pz,
+      eBulletCount: this.eBullets.length,
+      state: this._state,
+      wave: this.wave,
+      stageId: this.stageId,
+    };
+  }
+
+  debugPointBlocksEnemyBullet(x: number, z: number): boolean {
+    return pointHitsAnyCover(x, z, this.covers, 0, ENEMY_BULLET_COVER_RADIUS);
   }
 
   debugBusyScene(): void {
@@ -1775,7 +2052,7 @@ export class FridayGame {
   }
 
   debugPickIncidentSpawn(): { x: number; z: number; radius: number } {
-    const point = pickIncidentSpawnPoint(this.rand, this.vents);
+    const point = pickIncidentSpawnPoint(this.rand, this.vents, SERVICE_ZONE_RADIUS, undefined, (x, z) => this.coverBlocked(x, z));
     return { x: point.x, z: point.z, radius: Math.hypot(point.x, point.z) };
   }
 
@@ -1906,7 +2183,7 @@ export class FridayGame {
       dashMaxCharges: this.dashMaxCharges(),
       rerollCost: rerollCostForCount(this.upgradeRerolls),
       rerollCount: this.upgradeRerolls,
-      rerollAvailable: this._state === 'upgrade' && this.tokenWallet >= rerollCostForCount(this.upgradeRerolls),
+      rerollAvailable: this._state === 'upgrade' && (this.freeReroll || this.tokenWallet >= rerollCostForCount(this.upgradeRerolls)),
       creditUpgradePicksRemaining: this.creditUpgradePicksRemaining,
       choiceCards: this.currentChoices.map((choice) => (
         choice.kind === 'deal'
@@ -2240,6 +2517,8 @@ export class FridayGame {
     this.resetDeals();
     this.clearEvolutionRuntime();
     this.resetStageToDev();
+    this.clearEnvironmentObjects();
+    this.clearGateRuntime(true);
     // Death hides the player mesh — always restore it whenever the world is cleared/restarted
     this.playerRig.root.visible = true;
     this.playerRig.body.visible = true;
@@ -2265,8 +2544,398 @@ export class FridayGame {
     }
   }
 
+  private coverBlocked(x: number, z: number, clearance = COVER_SPAWN_CLEARANCE): boolean {
+    return pointHitsAnyCover(x, z, this.covers, clearance);
+  }
+
+  private relocateFromCovers(x: number, z: number, radius: number): { x: number; z: number } {
+    if (!pointHitsAnyCover(x, z, this.covers, 0, radius)) return { x, z };
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const a = this.rand() * Math.PI * 2;
+      const d = 1.6 + attempt * 0.7;
+      let nx = x + Math.sin(a) * d;
+      let nz = z + Math.cos(a) * d;
+      const r = Math.hypot(nx, nz);
+      if (r > ARENA_RADIUS - 1.2) {
+        nx = (nx / r) * (ARENA_RADIUS - 1.2);
+        nz = (nz / r) * (ARENA_RADIUS - 1.2);
+      }
+      if (!pointHitsAnyCover(nx, nz, this.covers, 0.2, radius)) return { x: nx, z: nz };
+    }
+    return resolveCoverCollision(x, z, radius + 0.2, this.covers);
+  }
+
+  private syncCoverMeshes(): void {
+    const rackVisible = this.stageId === 'staging' && this.covers.length === 4;
+    const columnVisible = this.stageId === 'prod' && this.covers.length === 4;
+    this.rackCoverMesh.count = rackVisible ? 4 : 0;
+    this.columnCoverMesh.count = columnVisible ? 4 : 0;
+    const mesh = rackVisible ? this.rackCoverMesh : this.columnCoverMesh;
+    if (!rackVisible && !columnVisible) return;
+    for (let i = 0; i < this.covers.length; i++) {
+      const cover = this.covers[i];
+      this.dummy.position.set(cover.x, 0, cover.z);
+      this.dummy.rotation.set(0, cover.yaw, 0);
+      this.dummy.scale.set(1, 1, 1);
+      this.dummy.updateMatrix();
+      mesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private resetEnvironmentHazards(): void {
+    this.scannerCd = firstScannerDelayForWave(this.wave);
+    this.scannerPhase = 'idle';
+    this.scannerTimer = 0;
+    this.scannerBeam = null;
+    this.scannerHitThisPass = false;
+    this.sectorCd = SECTOR_INTERVAL;
+    this.sectorPhase = 'idle';
+    this.sectorTimer = 0;
+    this.sectorIndex = -1;
+    this.sectorTickCd = 0;
+    this.conveyorLanes = [
+      { axis: 'x', dir: this.rand() < 0.5 ? 1 : -1, warning: false },
+      { axis: 'z', dir: this.rand() < 0.5 ? 1 : -1, warning: false },
+    ];
+    this.conveyorTimers = [CONVEYOR_INTERVAL, CONVEYOR_INTERVAL];
+    this.syncEnvironmentVisuals();
+  }
+
+  private syncEnvironmentToStage(): void {
+    this.covers = coversForStage(this.stageId);
+    this.resetEnvironmentHazards();
+    this.syncCoverMeshes();
+  }
+
+  private clearEnvironmentObjects(): void {
+    this.covers = [];
+    this.rackCoverMesh.count = 0;
+    this.columnCoverMesh.count = 0;
+    this.scannerPhase = 'idle';
+    this.scannerBeam = null;
+    this.sectorPhase = 'idle';
+    this.sectorIndex = -1;
+    this.lastSectorIndex = null;
+    this.syncEnvironmentVisuals();
+  }
+
+  private clearGateRuntime(clearEffect: boolean): void {
+    this.gatePhase = false;
+    this.gates = [];
+    this.gateTimer = 0;
+    this.gateBonusUpgradePick = false;
+    for (const mesh of this.gateMeshes) mesh.visible = false;
+    if (clearEffect) {
+      this.selectedGate = null;
+      this.activeGateEffect = null;
+      this.freeReroll = false;
+    }
+  }
+
+  private hudEnvironmentObjects(): HudEnvironmentObject[] {
+    const objects: HudEnvironmentObject[] = [];
+    for (const cover of this.covers) {
+      objects.push({
+        kind: this.stageId === 'prod' ? 'column' : 'rack',
+        x: cover.x,
+        z: cover.z,
+        active: true,
+        warning: false,
+      });
+    }
+    if (this.stageId === 'staging' && this.scannerPhase !== 'idle' && this.scannerBeam) {
+      objects.push({
+        kind: 'scanner',
+        x: this.scannerBeam.originX,
+        z: this.scannerBeam.originZ,
+        active: this.scannerPhase === 'active',
+        warning: this.scannerPhase === 'warn',
+      });
+    }
+    if (this.stageId === 'preprod') {
+      if (this.sectorPhase !== 'idle' && this.sectorIndex >= 0) {
+        objects.push({
+          kind: 'sector',
+          x: 0,
+          z: 0,
+          active: this.sectorPhase === 'active',
+          warning: this.sectorPhase === 'warn',
+        });
+      }
+      for (const lane of this.conveyorLanes) {
+        objects.push({
+          kind: 'conveyor',
+          x: lane.axis === 'x' ? lane.dir : 0,
+          z: lane.axis === 'z' ? lane.dir : 0,
+          active: true,
+          warning: lane.warning,
+        });
+      }
+    }
+    return objects;
+  }
+
+  private syncEnvironmentVisuals(): void {
+    this.syncCoverMeshes();
+    const showScanner = this.stageId === 'staging' && this.scannerBeam && this.scannerPhase !== 'idle' && !this.gatePhase;
+    if (showScanner && this.scannerBeam) {
+      const beam = this.scannerBeam;
+      const yaw = Math.atan2(beam.dirX, beam.dirZ);
+      const length = ARENA_RADIUS * 2.15;
+      const mesh = this.scannerPhase === 'active' ? this.scannerBeamMesh : this.scannerWarnMesh;
+      this.scannerWarnMesh.visible = this.scannerPhase === 'warn';
+      this.scannerBeamMesh.visible = this.scannerPhase === 'active';
+      mesh.position.set(beam.originX, 0.06, beam.originZ);
+      mesh.rotation.set(-Math.PI / 2, 0, -yaw);
+      mesh.scale.set(beam.width, length, 1);
+    } else {
+      this.scannerWarnMesh.visible = false;
+      this.scannerBeamMesh.visible = false;
+    }
+
+    const showSectors = this.stageId === 'preprod';
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      const mesh = this.sectorMeshes[i];
+      mesh.visible = showSectors;
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      if (!showSectors) {
+        mat.opacity = 0;
+        continue;
+      }
+      if (this.sectorIndex === i && this.sectorPhase === 'warn') {
+        mat.color.setHex(0xffd43b);
+        mat.opacity = 0.18 + Math.abs(Math.sin(this.ambientTime * 10)) * 0.22;
+      } else if (this.sectorIndex === i && this.sectorPhase === 'active') {
+        mat.color.setHex(0xff4b63);
+        mat.opacity = 0.34;
+      } else {
+        mat.color.setHex(0xffb020);
+        mat.opacity = 0.05;
+      }
+    }
+
+    const showConveyors = this.stageId === 'preprod';
+    for (let i = 0; i < this.conveyorMeshes.length; i++) {
+      const mesh = this.conveyorMeshes[i];
+      mesh.visible = showConveyors;
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      const lane = this.conveyorLanes[i];
+      mat.opacity = showConveyors ? (lane?.warning ? 0.46 : 0.3) : 0;
+      mat.color.setHex(lane?.warning ? 0xffa928 : 0xffd43b);
+    }
+  }
+
+  private environmentTimersRun(): boolean {
+    return this._state === 'playing' && !this.gatePhase;
+  }
+
+  private updateEnvironment(dt: number): void {
+    if (!this.environmentTimersRun()) {
+      this.syncEnvironmentVisuals();
+      return;
+    }
+    if (this.stageId === 'staging') this.updateScanner(dt);
+    if (this.stageId === 'preprod') {
+      this.updateSectors(dt);
+      this.updateConveyors(dt);
+    }
+    this.syncEnvironmentVisuals();
+  }
+
+  private updateScanner(dt: number): void {
+    if (this.scannerPhase === 'idle') {
+      this.scannerCd -= dt;
+      if (this.scannerCd <= 0) {
+        this.scannerBeam = pickScannerBeam(this.rand);
+        this.scannerPhase = 'warn';
+        this.scannerTimer = SCANNER_WARN_DURATION;
+        this.scannerHitThisPass = false;
+      }
+      return;
+    }
+    this.scannerTimer -= dt;
+    if (this.scannerPhase === 'warn' && this.scannerTimer <= 0) {
+      this.scannerPhase = 'active';
+      this.scannerTimer = SCANNER_ACTIVE_DURATION;
+      return;
+    }
+    if (this.scannerPhase === 'active') {
+      if (
+        this.scannerBeam
+        && !this.scannerHitThisPass
+        && this.dashTimer <= 0
+        && pointHitsScannerBeam(this.px, this.pz, this.scannerBeam, PLAYER_COVER_RADIUS)
+      ) {
+        this.scannerHitThisPass = true;
+        this.damagePlayer(SCANNER_DAMAGE * DIFFICULTIES[this.difficulty].dmgMul, 'scanner');
+      }
+      if (this.scannerTimer <= 0) {
+        this.scannerPhase = 'idle';
+        this.scannerBeam = null;
+        this.scannerCd = SCANNER_INTERVAL;
+      }
+    }
+  }
+
+  private updateSectors(dt: number): void {
+    if (this.sectorPhase === 'idle') {
+      this.sectorCd -= dt;
+      if (this.sectorCd <= 0) {
+        this.sectorIndex = pickDisabledSector(this.rand, this.lastSectorIndex);
+        this.lastSectorIndex = this.sectorIndex;
+        this.sectorPhase = 'warn';
+        this.sectorTimer = SECTOR_WARN_DURATION;
+      }
+      return;
+    }
+    this.sectorTimer -= dt;
+    if (this.sectorPhase === 'warn' && this.sectorTimer <= 0) {
+      this.sectorPhase = 'active';
+      this.sectorTimer = SECTOR_ACTIVE_DURATION;
+      this.sectorTickCd = 0;
+      return;
+    }
+    if (this.sectorPhase === 'active') {
+      this.sectorTickCd -= dt;
+      if (
+        this.sectorTickCd <= 0
+        && this.dashTimer <= 0
+        && sectorIndexAt(this.px, this.pz) === this.sectorIndex
+      ) {
+        this.sectorTickCd = SECTOR_TICK;
+        this.damagePlayer(SECTOR_DAMAGE * DIFFICULTIES[this.difficulty].dmgMul, 'sector');
+      }
+      if (this.sectorTimer <= 0) {
+        this.sectorPhase = 'idle';
+        this.sectorIndex = -1;
+        this.sectorCd = SECTOR_INTERVAL;
+      }
+    }
+  }
+
+  private updateConveyors(dt: number): void {
+    for (let i = 0; i < this.conveyorLanes.length; i++) {
+      this.conveyorTimers[i] -= dt;
+      const lane = this.conveyorLanes[i];
+      lane.warning = this.conveyorTimers[i] <= CONVEYOR_WARN_DURATION && this.conveyorTimers[i] > 0;
+      if (this.conveyorTimers[i] <= 0) {
+        lane.dir = lane.dir === 1 ? -1 : 1;
+        lane.warning = false;
+        this.conveyorTimers[i] = CONVEYOR_INTERVAL;
+      }
+    }
+    void dt;
+  }
+
+  private applyConveyorPush(x: number, z: number, dt: number): { x: number; z: number } {
+    if (this.stageId !== 'preprod' || this.gatePhase) return { x, z };
+    const push = conveyorPush(x, z, this.conveyorLanes);
+    return { x: x + push.vx * dt, z: z + push.vz * dt };
+  }
+
+  private beginNextWave(): void {
+    this.wave++;
+    this.prepareWave();
+    this.stateTransition('playing');
+    this.input.clearActions();
+    this.audio.setIntensity(Math.min(1, 0.18 + this.wave * 0.07), false);
+    this.audio.sfx('wave');
+    const title = isBossWave(this.wave) ? `БОСС · ВОЛНА ${this.wave}` : `ВОЛНА ${this.wave}`;
+    const sub = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, this.wave - 1)] ?? 'Серверная ночь продолжается';
+    const tone = isBossWave(this.wave) ? 'coral' : 'lime';
+    if (this.bannerTimer > 0.15 || this.pendingBanners.length > 0) {
+      this.pendingBanners.push({ title, sub, tone });
+    } else {
+      this.showBanner(title, sub, tone, 3.0);
+    }
+    this.clearFocus();
+    this.emit();
+  }
+
+  private beginWaveAfterGate(): void {
+    this.beginNextWave();
+  }
+
+  private openGateSelection(): void {
+    this.clearActiveThreats();
+    this.gatePhase = true;
+    this.selectedGate = null;
+    this.freeReroll = false;
+    this.gates = placeGates(this.rand);
+    this.gateTimer = GATE_TIMEOUT;
+    this.stateTransition('playing');
+    this.input.clearActions();
+    this.syncGateMeshes();
+    this.clearFocus();
+    this.emit();
+  }
+
+  private syncGateMeshes(): void {
+    for (let i = 0; i < this.gateMeshes.length; i++) {
+      const mesh = this.gateMeshes[i];
+      const gate = this.gates[i];
+      if (!this.gatePhase || !gate) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.visible = true;
+      mesh.position.set(gate.x, 0, gate.z);
+      mesh.rotation.y = this.ambientTime * 0.7;
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      mat.emissive.setHex(gate.id === 'urgentPatch' ? 0xff4b63 : 0xffd43b);
+    }
+  }
+
+  private updateGatePhase(dt: number): void {
+    if (!this.gatePhase) return;
+    this.gateTimer -= dt;
+    this.syncGateMeshes();
+    for (const gate of this.gates) {
+      if (Math.hypot(this.px - gate.x, this.pz - gate.z) < GATE_ENTER_RADIUS) {
+        this.enterGate(gate.id);
+        return;
+      }
+    }
+    if (this.gateTimer <= 0) {
+      const nearest = nearestGate(this.px, this.pz, this.gates);
+      if (nearest) this.enterGate(nearest.id);
+    }
+  }
+
+  private enterGate(id: GateId): void {
+    if (!this.gatePhase) return;
+    this.selectedGate = id;
+    this.activeGateEffect = id;
+    this.gatePhase = false;
+    this.gates = [];
+    this.gateTimer = 0;
+    for (const mesh of this.gateMeshes) mesh.visible = false;
+    this.beginStageChange(nextStageAfterWave(this.wave), true);
+    this.syncEnvironmentToStage();
+    if (id === 'coffeeRoom') {
+      this.hp = this.maxHp;
+      this.freeReroll = true;
+      this.beginWaveAfterGate();
+      return;
+    }
+    this.freeReroll = false;
+    this.gateBonusUpgradePick = true;
+    this.upgradeRerolls = 0;
+    this.upgradeScreenOffersDeal = false;
+    this.currentChoices = this.buildUpgradeChoices(false);
+    this.stateTransition('upgrade');
+    this.audio.stopMusic();
+    this.audio.sfx('wave');
+    this.input.reset();
+    this.clearFocus();
+    this.emit();
+  }
+
   private prepareWave(): void {
     this.syncStageToWave();
+    this.syncEnvironmentToStage();
+    this.clearGateRuntime(false);
     this.career.noteMax('bestWaveEver', this.wave);
     this.checkCareerMerits();
     this.ventSpawnTimer = this.ventIntervalForWave(Math.max(5.5, 9.5 - this.wave * 0.25));
@@ -2313,6 +2982,8 @@ export class FridayGame {
     this.stageTransitionElapsed = STAGE_TRANSITION_DURATION;
     this.stageTransitionActive = false;
     this.applyCurrentStageTheme(true);
+    this.clearEnvironmentObjects();
+    this.clearGateRuntime(true);
   }
 
   private syncStageToWave(): void {
@@ -2500,6 +3171,7 @@ export class FridayGame {
         z = (z / r) * (ARENA_RADIUS - 1.5);
       }
       if (Math.hypot(x - this.px, z - this.pz) < 8) continue;
+      if (this.coverBlocked(x, z, 0.4)) continue;
       if (this.spawnEnemy(K_NULL, x, z, false, true)) return;
     }
     this.spawnEnemy(K_NULL, this.px + 12, this.pz, false, true);
@@ -2513,6 +3185,7 @@ export class FridayGame {
 
   private shouldOfferDealOnCurrentScreen(): boolean {
     if (this.bonusUpgradePick) return false;
+    if (this.gateBonusUpgradePick) return false;
     if (this.creditUpgradePicksRemaining > 0) return false;
     if (!shouldOfferDealAfterWave(this.wave)) return false;
     return listRemainingDeals(this.takenDeals).length > 0;
@@ -2764,17 +3437,18 @@ export class FridayGame {
     const e = this.enemyPool.pop();
     if (!e) return null;
     const diff = DIFFICULTIES[this.difficulty];
-    const hpScale = (1 + (this.wave - 1) * 0.21) * diff.hpMul;
+    const hpScale = (1 + (this.wave - 1) * 0.21) * diff.hpMul * (this.activeGateEffect === 'urgentPatch' ? URGENT_PATCH_HP_MUL : 1);
     const baseHps = [28, 24, 74, 36, 96, 54, 58];
     const baseSpds = [5.3, 4.8, 3.2, 4.2, 3.7, 4.0, 3.5];
     const baseDmgs = [12, 18, 20, 12, 20, 14, 8];
     const radii = [1.0, 0.95, 1.45, 1.0, 1.45, 1.05, 1.2];
     const scores = [20, 20, 45, 30, 65, 60, 55];
+    const placed = this.relocateFromCovers(x, z, (radii[kind] ?? 1) * (isMini ? 0.65 : 1));
     e.kind = kind;
-    e.x = x;
-    e.z = z;
-    e.prevX = x;
-    e.prevZ = z;
+    e.x = placed.x;
+    e.z = placed.z;
+    e.prevX = placed.x;
+    e.prevZ = placed.z;
     e.vx = isMini ? (this.rand() - 0.5) * 10 : 0;
     e.vz = isMini ? (this.rand() - 0.5) * 10 : 0;
     e.lx = 0;
@@ -2880,7 +3554,7 @@ export class FridayGame {
         x = (x / r) * (ARENA_RADIUS - 1.2);
         z = (z / r) * (ARENA_RADIUS - 1.2);
       }
-      if (Math.hypot(x - this.px, z - this.pz) >= minPlayerDist) {
+      if (Math.hypot(x - this.px, z - this.pz) >= minPlayerDist && !this.coverBlocked(x, z, 0.4)) {
         this.queuePortal(kind, x, z);
         return;
       }
@@ -2895,17 +3569,20 @@ export class FridayGame {
     this.bossSpawned = true;
     this.bossName = this.wave >= 10 ? 'Король Техдолга' : this.wave >= 15 ? 'Монолит Продакшна' : 'Легаси-Монолит';
     this.bossMaxHp = (720 + this.wave * 210) * diff.hpMul;
+    if (this.activeGateEffect === 'urgentPatch') this.bossMaxHp *= URGENT_PATCH_HP_MUL;
     if (this.takenDeals.has('prodCredit') && this.wave === this.prodCreditPaybackAt) {
       this.bossMaxHp *= PROD_CREDIT_BOSS_HP_MUL;
     }
     this.bossHp = this.bossMaxHp;
     if (ox !== undefined && oz !== undefined) {
-      this.bossX = ox;
-      this.bossZ = oz;
+      const placed = this.relocateFromCovers(ox, oz, BOSS_COVER_RADIUS);
+      this.bossX = placed.x;
+      this.bossZ = placed.z;
     } else {
       const a = Math.atan2(this.px, this.pz) + Math.PI;
-      this.bossX = Math.sin(a) * 16;
-      this.bossZ = Math.cos(a) * 16;
+      const placed = this.relocateFromCovers(Math.sin(a) * 16, Math.cos(a) * 16, BOSS_COVER_RADIUS);
+      this.bossX = placed.x;
+      this.bossZ = placed.z;
     }
     this.prevBossX = this.bossX;
     this.prevBossZ = this.bossZ;
@@ -3572,6 +4249,15 @@ export class FridayGame {
 
     this.updatePlayer(dt);
     if (this._state !== 'playing') return;
+    this.updateEnvironment(dt);
+    if (this._state !== 'playing') return;
+    if (this.gatePhase) {
+      this.updateGatePhase(dt);
+      this.updateParticles(dt);
+      this.updateLabels(dt);
+      this.updateShockwaves(dt);
+      return;
+    }
     this.updateWaveDirector(dt);
     if (this._state !== 'playing') return;
     this.updatePortals(dt);
@@ -3627,6 +4313,9 @@ export class FridayGame {
       const dashSpeed = 43;
       this.px += this.dashDirX * dashSpeed * dt;
       this.pz += this.dashDirZ * dashSpeed * dt;
+      const dashed = this.applyConveyorPush(this.px, this.pz, dt);
+      this.px = dashed.x;
+      this.pz = dashed.z;
       this.pvx = this.dashDirX * dashSpeed;
       this.pvz = this.dashDirZ * dashSpeed;
       if (Math.floor(this.ambientTime * 60) % 2 === 0) this.spawnBurst(this.px, 0.6, this.pz, 1, 0x33e6dc, 2);
@@ -3656,6 +4345,9 @@ export class FridayGame {
       this.pvz = dz * speed;
       this.px += this.pvx * dt;
       this.pz += this.pvz * dt;
+      const walked = this.applyConveyorPush(this.px, this.pz, dt);
+      this.px = walked.x;
+      this.pz = walked.z;
       if (dx !== 0 || dz !== 0) {
         this.sprintTrailCd -= dt;
         if (this.sprintTrailCd <= 0) {
@@ -3671,6 +4363,9 @@ export class FridayGame {
       this.px = (this.px / r) * PLAYER_LIMIT;
       this.pz = (this.pz / r) * PLAYER_LIMIT;
     }
+    const resolvedPlayer = resolveCoverCollision(this.px, this.pz, PLAYER_COVER_RADIUS, this.covers);
+    this.px = resolvedPlayer.x;
+    this.pz = resolvedPlayer.z;
 
     // Aim: raycast mouse to arena plane; otherwise face nearest target / movement
     this.ndc.set((this.input.mouseX / window.innerWidth) * 2 - 1, -(this.input.mouseY / window.innerHeight) * 2 + 1);
@@ -3819,6 +4514,7 @@ export class FridayGame {
   private shoutCooldown = 0;
 
   private updateWaveDirector(dt: number): void {
+    if (this.gatePhase) return;
     if (this.waveSpawnDelay > 0) {
       this.waveSpawnDelay -= dt;
       return;
@@ -3843,7 +4539,8 @@ export class FridayGame {
       const mobile = window.innerWidth < 700;
       const minionCap = mobile ? 9 : 14;
       if (this.minionTimer <= 0) {
-        this.minionTimer = Math.max(2.8, 6.0 - this.wave * 0.12);
+        this.minionTimer = Math.max(2.8, 6.0 - this.wave * 0.12)
+          * (this.activeGateEffect === 'urgentPatch' ? URGENT_PATCH_SPAWN_INTERVAL_MUL : 1);
         if (this.enemies.length < minionCap) {
           const count = this.wave >= 10 ? 4 : 3;
           for (let i = 0; i < count; i++) this.spawnAroundEdge(this.pickEnemyKind(), 12);
@@ -3859,7 +4556,8 @@ export class FridayGame {
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = Math.max(0.44, 1.45 - this.wave * 0.1) / diff.spawnMul;
+      this.spawnTimer = (Math.max(0.44, 1.45 - this.wave * 0.1) / diff.spawnMul)
+        * (this.activeGateEffect === 'urgentPatch' ? URGENT_PATCH_SPAWN_INTERVAL_MUL : 1);
       const mobile = window.innerWidth < 700;
       const activeCap = mobile ? Math.min(34, 14 + this.wave * 2) : Math.min(46, 16 + this.wave * 3);
       if (this.spawnedCount < this.waveQuota && this.enemies.length + this.pendingPortalCount() < activeCap) {
@@ -4310,7 +5008,7 @@ export class FridayGame {
 
   private activateIncident(): void {
     if (!this.incidentType) this.incidentType = pickIncidentType(this.rand, this.lastNormalIncidentType);
-    const point = pickIncidentSpawnPoint(this.rand, this.vents);
+    const point = pickIncidentSpawnPoint(this.rand, this.vents, SERVICE_ZONE_RADIUS, undefined, (x, z) => this.coverBlocked(x, z));
     this.incidentSpawnX = point.x;
     this.incidentSpawnZ = point.z;
     this.incidentPhase = 'active';
@@ -4323,7 +5021,7 @@ export class FridayGame {
       this.pipelineLastBulletUid = 0;
       this.pipelineHitUids.clear();
     } else if (this.incidentType === 'deploy') {
-      const spots = pickDeployArtifactPoints(this.rand, this.vents);
+      const spots = pickDeployArtifactPoints(this.rand, this.vents, undefined, undefined, undefined, undefined, (x, z) => this.coverBlocked(x, z));
       this.incidentArtifacts = spots.map((spot) => ({ x: spot.x, z: spot.z, collected: false }));
       if (spots[0]) {
         this.incidentSpawnX = spots[0].x;
@@ -4689,6 +5387,7 @@ export class FridayGame {
           const x = this.px + Math.sin(a) * d;
           const z = this.pz + Math.cos(a) * d;
           if (Math.hypot(x - this.px, z - this.pz) < 5.2 || Math.hypot(x, z) > 20) continue;
+          if (this.coverBlocked(x, z)) continue;
           this.spawnThermalVent(x, z);
           spawned++;
         }
@@ -4810,7 +5509,7 @@ export class FridayGame {
                 const d = 10.5 + this.rand() * 2.5;
                 const tx = this.px + Math.sin(ang) * d;
                 const tz = this.pz + Math.cos(ang) * d;
-                if (Math.hypot(tx - e.x, tz - e.z) > 6 && Math.hypot(tx, tz) < ARENA_RADIUS - 2) {
+                if (Math.hypot(tx - e.x, tz - e.z) > 6 && Math.hypot(tx, tz) < ARENA_RADIUS - 2 && !this.coverBlocked(tx, tz, 0.3)) {
                   e.lx = tx;
                   e.lz = tz;
                   break;
@@ -4902,12 +5601,27 @@ export class FridayGame {
         }
       }
 
+      if (e.freezeTimer <= 0 && e.state !== 99) {
+        const steered = steerAroundCovers(e.x, e.z, this.px, this.pz, e.radius, this.covers);
+        const speed = Math.hypot(mx, mz);
+        if (speed > 0.01 && this.covers.length > 0) {
+          mx = steered.x * speed;
+          mz = steered.z * speed;
+        }
+      }
+
       // Knockback velocity decays exponentially
       const decay = Math.exp(-9 * dt);
       e.vx *= decay;
       e.vz *= decay;
       e.x += (mx + e.vx) * dt;
       e.z += (mz + e.vz) * dt;
+      const pushed = this.applyConveyorPush(e.x, e.z, dt);
+      e.x = pushed.x;
+      e.z = pushed.z;
+      const resolvedEnemy = resolveCoverCollision(e.x, e.z, e.radius, this.covers);
+      e.x = resolvedEnemy.x;
+      e.z = resolvedEnemy.z;
 
       const er = Math.hypot(e.x, e.z);
       if (er > ARENA_RADIUS + 0.5) {
@@ -4970,8 +5684,9 @@ export class FridayGame {
         const targetA = Math.atan2(dxp, dzp);
         this.bossAngle = targetA;
         if (dist > 7) {
-          this.bossX += (dxp / dist) * 3.2 * dt;
-          this.bossZ += (dzp / dist) * 3.2 * dt;
+          const steered = steerAroundCovers(this.bossX, this.bossZ, this.px, this.pz, BOSS_COVER_RADIUS, this.covers);
+          this.bossX += steered.x * 3.2 * dt;
+          this.bossZ += steered.z * 3.2 * dt;
         }
         this.bossCd -= dt;
         if (this.bossCd <= 0) {
@@ -5026,6 +5741,9 @@ export class FridayGame {
         this.bossTimer -= dt;
         this.bossX += this.bossChargeX * 26 * dt;
         this.bossZ += this.bossChargeZ * 26 * dt;
+        const charged = resolveCoverCollision(this.bossX, this.bossZ, BOSS_COVER_RADIUS, this.covers);
+        this.bossX = charged.x;
+        this.bossZ = charged.z;
         if (this.bossTimer <= 0 || Math.hypot(this.bossX, this.bossZ) > 20.5) {
           const br = Math.hypot(this.bossX, this.bossZ);
           if (br > 20.5) {
@@ -5066,6 +5784,9 @@ export class FridayGame {
       this.bossX = (this.bossX / br) * 21;
       this.bossZ = (this.bossZ / br) * 21;
     }
+    const resolvedBoss = resolveCoverCollision(this.bossX, this.bossZ, BOSS_COVER_RADIUS, this.covers);
+    this.bossX = resolvedBoss.x;
+    this.bossZ = resolvedBoss.z;
 
     // Boss body contact
     if (dist < 3.1 && this.invuln <= 0) {
@@ -5080,6 +5801,11 @@ export class FridayGame {
       b.z += b.vz * dt;
       b.life -= dt;
       if (b.life <= 0 || Math.hypot(b.x, b.z) > ARENA_RADIUS + 2) {
+        this.releaseEnemyBulletAt(i);
+        continue;
+      }
+      if (pointHitsAnyCover(b.x, b.z, this.covers, 0, ENEMY_BULLET_COVER_RADIUS)) {
+        this.spawnBurst(b.x, 1.0, b.z, 4, 0xd4ff4a, 5);
         this.releaseEnemyBulletAt(i);
         continue;
       }
@@ -5220,6 +5946,8 @@ export class FridayGame {
 
     this.applyCurrentStageTheme();
     updateEnvironment(this.env, this.mix(this.prevAmbientTime, this.ambientTime));
+    this.syncEnvironmentVisuals();
+    this.syncGateMeshes();
 
     this.syncSceneMeshes(realDt);
     this.renderer.render(this.scene, this.camera);
