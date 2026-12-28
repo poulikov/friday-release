@@ -10,7 +10,7 @@
 ## Ветки репозитория
 
 - **`main`** — полные исходники игры (React + TypeScript + Three.js + Vite).
-- **`gh-pages`** — собранная версия игры, которую раздаёт GitHub Pages. При пуше в `gh-pages` сайт автоматически пересобирается.
+- **`gh-pages`** — собранная версия игры, которую раздаёт GitHub Pages. После успешной проверки пуша в `main` GitHub Actions публикует `dist/` в эту ветку.
 
 ## Запуск и сборка из исходников
 
@@ -20,7 +20,22 @@ npm run dev      # локальная разработка (Vite)
 npm run build    # проверка типов + продакшен-сборка в dist/
 ```
 
-В `package.json` роутер использует `HashRouter` (`src/main.tsx`), поэтому сборка из `dist/` работает и на локальном сервере, и в подпапке `username.github.io/<repo>/`.
+В `package.json` роутер использует `HashRouter` (`src/main.tsx`), поэтому сборка из `dist/` работает и на локальном сервере, и в подпапке `username.github.io/<repo>/`. Vite собирает с `base: './'`, так что ассеты остаются относительными и открываются по `/friday-release/`.
+
+## Проверка
+
+```bash
+npm run check           # TypeScript
+npm run build           # продакшен-сборка в dist/
+npm run verify          # smoke-проверка в headless Chromium
+npm run verify-jitter   # регрессия дрожания камеры на паузе
+```
+
+Playwright по умолчанию запускается без окна, поэтому `verify` и `verify-jitter` работают в CI без `DISPLAY`. Для отладки с видимым браузером: `HEADED=1 npm run verify`.
+
+## CI и публикация
+
+На pull request в `main`, пуш в `main` и ручной запуск workflow GitHub Actions выполняет `npm ci`, `npm run check`, `npm run build`, ставит Chromium для Playwright и гоняет headless `npm run verify` и `npm run verify-jitter`. После успешной проверки пуша в `main` (или `workflow_dispatch` на `main`) тот же workflow публикует `dist/` в `gh-pages`, сохраняя `.nojekyll`.
 
 ## Управление
 

@@ -4,6 +4,7 @@
  * mapping you must sync the assertions here.
  *
  * Usage: npm run build && node scripts/verify-game.mjs
+ * Headless by default (CI-safe). Set HEADED=1 to launch a visible browser.
  * Serves dist/public when a backend has been grafted on, otherwise dist/.
  *
  * Notes:
@@ -67,6 +68,11 @@ const fail = (msg) => { console.error("VERIFY FAIL:", msg); server.close(); proc
 
 await new Promise((r) => server.listen(0, r));
 const port = server.address().port;
+// Headless by default so GitHub Actions / Linux CI can run without DISPLAY.
+// HEADED=1 restores a visible window for local debugging.
+const headed = process.env.HEADED === "1" || process.env.HEADED === "true";
+// Software GL flags keep WebGL alive in headless Chromium without a GPU/display.
+const LAUNCH_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-swiftshader"];
 // prefer the playwright-bundled browser; fall back to system chrome (CHROMIUM_PATH overrides)
 const CANDIDATES = [
   process.env.CHROMIUM_PATH,
@@ -78,8 +84,8 @@ let browser;
 for (const exe of [null, ...CANDIDATES]) {
   try {
     browser = await chromium.launch(exe
-      ? { executablePath: exe, headless: false, args: ["--no-sandbox", "--enable-unsafe-swiftshader"] }
-      : { headless: false, args: ["--no-sandbox", "--enable-unsafe-swiftshader"] });
+      ? { executablePath: exe, headless: !headed, args: LAUNCH_ARGS }
+      : { headless: !headed, args: LAUNCH_ARGS });
     break;
   } catch { /* try the next one */ }
 }
