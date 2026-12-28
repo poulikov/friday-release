@@ -105,7 +105,16 @@ const debug = {
   complete: () => page.evaluate(() => window.__gameDebug.completeIncident()),
   failIncident: () => page.evaluate(() => window.__gameDebug.failIncident()),
   clearWave: () => page.evaluate(() => window.__gameDebug.clearWave()),
-  pick: (i = 0) => page.evaluate((idx) => window.__gameDebug.pickUpgrade(idx), i),
+  pick: (i = 0) => page.evaluate((idx) => {
+    const snap = window.__fridayGame?.snapshot?.();
+    const cards = snap?.choiceCards ?? [];
+    if (cards[idx]?.kind === "deal") {
+      const upgradeIdx = cards.findIndex((card) => card.kind === "upgrade");
+      window.__gameDebug.pickUpgrade(upgradeIdx >= 0 ? upgradeIdx : idx);
+      return;
+    }
+    window.__gameDebug.pickUpgrade(idx);
+  }, i),
   kills: (n) => page.evaluate((k) => window.__gameDebug.setKillsInWave(k), n),
   vent: (x, z, r) => page.evaluate(([vx, vz, vr]) => window.__gameDebug.activateVent(vx, vz, vr), [x, z, r]),
   spawn: () => page.evaluate(() => window.__gameDebug.pickIncidentSpawn()),
@@ -363,7 +372,9 @@ await debug.clearWave();
 snap = await debug.incident();
 assert(snap.pendingElitePenalty === false, "clearing a wave before the incident spawns must not penalize");
 snap = await page.evaluate(() => {
-  window.__gameDebug.pickUpgrade(0);
+  const cards = window.__fridayGame?.snapshot?.()?.choiceCards ?? [];
+  const upgradeIdx = cards.findIndex((card) => card.kind === "upgrade");
+  window.__gameDebug.pickUpgrade(upgradeIdx >= 0 ? upgradeIdx : 0);
   return window.__gameDebug.incident();
 });
 assert(snap.wave === 3, `expected wave 3, got ${snap.wave}`);

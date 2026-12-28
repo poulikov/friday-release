@@ -76,9 +76,30 @@ import {
   type EvolutionId,
 } from './evolutions';
 import {
+  DEAL_PICK_HEAL,
   DEALS,
+  DEFAULT_DASH_CHARGES,
+  FRIDAY_EVENING_SHARD_MUL,
+  FRIDAY_EVENING_VENT_INTERVAL_MUL,
+  LEGACY_CRUTCH_DASH_CHARGES,
+  LEGACY_CRUTCH_ELITE_COUNT,
+  PROD_CREDIT_BOSS_ELITES,
+  PROD_CREDIT_BOSS_HP_MUL,
+  PROD_CREDIT_EXTRA_PICKS,
+  PROD_CREDIT_QUOTA_MUL,
+  PROD_CREDIT_REGULAR_ELITES,
+  UNTESTED_DAMAGE_MUL,
+  UNTESTED_MAX_HP_PENALTY,
+  UNTESTED_MIN_HP,
+  UNTESTED_MIN_MAX_HP,
   getDealById,
+  isLegacyCrutchEliteWave,
   listRemainingDeals,
+  pickDealToOffer,
+  prodCreditPaybackWave,
+  rerollCostForCount,
+  shouldOfferDealAfterWave,
+  type DealDefinition,
   type DealId,
 } from './deals';
 import {
@@ -148,6 +169,17 @@ export interface HudUpgradeHint {
   maxLevel: number;
 }
 
+export type HudChoiceCard =
+  | { kind: 'upgrade'; upgrade: UpgradeSpec }
+  | { kind: 'deal'; deal: DealDefinition };
+
+export interface HudDealDebt {
+  id: DealId;
+  paybackWave: number;
+  applied: boolean;
+  active: boolean;
+}
+
 export interface HudSnapshot {
   state: ScreenState;
   difficulty: DifficultyId;
@@ -200,6 +232,14 @@ export interface HudSnapshot {
   unlockedEvolutions: WeaponId[];
   tokenWallet: number;
   takenDeals: DealId[];
+  choiceCards: HudChoiceCard[];
+  rerollCost: number;
+  rerollAvailable: boolean;
+  rerollCount: number;
+  debts: HudDealDebt[];
+  dashCharges: number;
+  dashMaxCharges: number;
+  creditUpgrade: boolean;
 }
 
 interface ThermalVent {
@@ -589,6 +629,7 @@ export class FridayGame {
   private invuln = 0;
   private dashTimer = 0;
   private dashCooldown = 0;
+  private dashCharges = DEFAULT_DASH_CHARGES;
   private dashDirX = 0;
   private dashDirZ = -1;
   private dashCounter = 0;
@@ -622,7 +663,12 @@ export class FridayGame {
   private takenDeals = new Set<DealId>();
   private tokenWallet = 0;
   private tokensSpent = 0;
-  private currentChoices: UpgradeSpec[] = [];
+  private currentChoices: HudChoiceCard[] = [];
+  private upgradeRerolls = 0;
+  private upgradeScreenOffersDeal = false;
+  private creditUpgradePicksRemaining = 0;
+  private prodCreditPaybackAt = 0;
+  private prodCreditPaybackApplied = false;
   private crashReason = '';
   private crashKiller = '';
 
@@ -994,7 +1040,7 @@ export class FridayGame {
       hp: Math.max(0, Math.ceil(this.hp)),
       maxHp: Math.round(this.maxHp),
       hotfix: Math.min(100, this.hotfix),
-      dashPct: this.dashCooldown <= 0 ? 0 : Math.min(1, this.dashCooldown / dashMax),
+      dashPct: this.dashCharges > 0 || this.dashCooldown <= 0 ? 0 : Math.min(1, this.dashCooldown / dashMax),
       wave: this.wave,
       waveTitle,
       victoryWave: VICTORY_WAVE,
@@ -1007,7 +1053,9 @@ export class FridayGame {
       endless: this.endless,
       banner: this.bannerTimer > 0 ? this.bannerData : null,
       hint: this.hintText,
-      upgrades: this.currentChoices,
+      upgrades: this.currentChoices
+        .filter((choice): choice is { kind: 'upgrade'; upgrade: UpgradeSpec } => choice.kind === 'upgrade')
+        .map((choice) => choice.upgrade),
       upgradeLevels: { ...this.upgrades },
       stats: { kills: this.killsTotal, maxCombo: this.maxCombo, timeSec: this.runTime, shotsFired: this.shotsFired },
       crashReason: this.crashReason,
@@ -1034,7 +1082,29 @@ export class FridayGame {
       unlockedEvolutions: this.hudUnlockedEvolutionWeapons(),
       tokenWallet: this.tokenWallet,
       takenDeals: DEALS.filter((deal) => this.takenDeals.has(deal.id)).map((deal) => deal.id),
+      choiceCards: this.currentChoices.map((choice) => (
+        choice.kind === 'deal'
+          ? { kind: 'deal' as const, deal: choice.deal }
+          : { kind: 'upgrade' as const, upgrade: choice.upgrade }
+      )),
+      rerollCost: rerollCostForCount(this.upgradeRerolls),
+      rerollAvailable: this._state === 'upgrade' && this.tokenWallet >= rerollCostForCount(this.upgradeRerolls),
+      rerollCount: this.upgradeRerolls,
+      debts: this.hudDealDebts(),
+      dashCharges: this.dashCharges,
+      dashMaxCharges: this.dashMaxCharges(),
+      creditUpgrade: this.creditUpgradePicksRemaining > 0,
     };
+  }
+
+  private hudDealDebts(): HudDealDebt[] {
+    if (!this.takenDeals.has('prodCredit') || this.prodCreditPaybackAt <= 0) return [];
+    return [{
+      id: 'prodCredit',
+      paybackWave: this.prodCreditPaybackAt,
+      applied: this.prodCreditPaybackApplied,
+      active: !this.prodCreditPaybackApplied,
+    }];
   }
 
   private hudWeaponEvolution(): HudWeaponEvolution | null {
@@ -1057,17 +1127,28 @@ export class FridayGame {
   private hudUpgradeHints(): HudUpgradeHint[] {
     const weaponEvolution = this.hudWeaponEvolution();
     return this.currentChoices.map((choice) => {
-      const level = this.upgrades[choice.key] ?? 0;
+      if (choice.kind !== 'upgrade') {
+        return {
+          key: 'maxhp',
+          towardsEvolution: false,
+          unlocksEvolution: false,
+          evolutionName: null,
+          level: 0,
+          maxLevel: 0,
+        };
+      }
+      const spec = choice.upgrade;
+      const level = this.upgrades[spec.key] ?? 0;
       const towardsEvolution = !!weaponEvolution
         && !weaponEvolution.unlocked
-        && choice.key === weaponEvolution.upgradeKey;
+        && spec.key === weaponEvolution.upgradeKey;
       return {
-        key: choice.key,
+        key: spec.key,
         towardsEvolution,
-        unlocksEvolution: towardsEvolution && level + 1 >= (weaponEvolution?.maxLevel ?? choice.maxLevel),
+        unlocksEvolution: towardsEvolution && level + 1 >= (weaponEvolution?.maxLevel ?? spec.maxLevel),
         evolutionName: towardsEvolution ? weaponEvolution!.evolutionName : null,
         level: towardsEvolution ? weaponEvolution!.level : level,
-        maxLevel: towardsEvolution ? weaponEvolution!.maxLevel : choice.maxLevel,
+        maxLevel: towardsEvolution ? weaponEvolution!.maxLevel : spec.maxLevel,
       };
     });
   }
@@ -1244,6 +1325,7 @@ export class FridayGame {
     this.invuln = 1.0;
     this.dashCooldown = 0;
     this.dashTimer = 0;
+    this.dashCharges = this.dashMaxCharges();
     this.fireCd = 0;
     this.hitStop = 0;
     this.shake = 0;
@@ -1326,13 +1408,31 @@ export class FridayGame {
 
   pickUpgrade(index: number): void {
     if (this._state !== 'upgrade') return;
-    const spec = this.currentChoices[index];
-    if (!spec) return;
-    this.applyUpgrade(spec.key);
+    const choice = this.currentChoices[index];
+    if (!choice) return;
+    const pickedDeal = choice.kind === 'deal' ? choice.deal.id : null;
+    if (choice.kind === 'deal') this.takeDeal(choice.deal.id);
+    else this.applyUpgrade(choice.upgrade.key);
     this.currentChoices = [];
-    this.hp = Math.min(this.maxHp, this.hp + 12);
+    this.hp = Math.max(UNTESTED_MIN_HP, Math.min(this.maxHp, this.hp + DEAL_PICK_HEAL));
     this.invuln = 1.2;
     this.audio.sfx('ui');
+
+    if (pickedDeal === 'prodCredit') {
+      this.creditUpgradePicksRemaining = PROD_CREDIT_EXTRA_PICKS;
+      this.openUpgradeSelection();
+      this.clearFocus();
+      return;
+    }
+
+    if (this.creditUpgradePicksRemaining > 0) {
+      this.creditUpgradePicksRemaining--;
+      if (this.creditUpgradePicksRemaining > 0) {
+        this.openUpgradeSelection();
+        this.clearFocus();
+        return;
+      }
+    }
 
     if (this.bonusUpgradeQueued) {
       this.bonusUpgradeQueued = false;
@@ -1358,6 +1458,17 @@ export class FridayGame {
       this.showBanner(title, sub, tone, 3.0);
     }
     this.clearFocus();
+    this.emit();
+  }
+
+  rerollUpgrades(): void {
+    if (this._state !== 'upgrade') return;
+    const cost = rerollCostForCount(this.upgradeRerolls);
+    if (this.tokenWallet < cost) return;
+    this.tokenWallet -= cost;
+    this.tokensSpent += cost;
+    this.upgradeRerolls++;
+    this.currentChoices = this.buildUpgradeChoices(this.upgradeScreenOffersDeal);
     this.emit();
   }
 
@@ -1650,7 +1761,7 @@ export class FridayGame {
   debugTakeDeal(id: DealId): void {
     if (!getDealById(id)) return;
     if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') this.startRun();
-    this.takenDeals.add(id);
+    this.takeDeal(id);
     this.emit();
   }
 
@@ -1659,13 +1770,85 @@ export class FridayGame {
     spent: number;
     takenDeals: DealId[];
     availableDeals: DealId[];
+    debts: HudDealDebt[];
+    dashCharges: number;
+    dashMaxCharges: number;
+    rerollCost: number;
+    rerollCount: number;
+    rerollAvailable: boolean;
+    creditUpgradePicksRemaining: number;
+    choiceCards: HudChoiceCard[];
+    championCount: number;
+    activeOverheats: number;
+    hp: number;
+    maxHp: number;
+    score: number;
+    wave: number;
+    waveQuota: number;
+    bossHp: number;
+    bossMaxHp: number;
+    state: ScreenState;
   } {
     return {
       wallet: this.tokenWallet,
       spent: this.tokensSpent,
       takenDeals: DEALS.filter((deal) => this.takenDeals.has(deal.id)).map((deal) => deal.id),
       availableDeals: listRemainingDeals(this.takenDeals).map((deal) => deal.id),
+      debts: this.hudDealDebts(),
+      dashCharges: this.dashCharges,
+      dashMaxCharges: this.dashMaxCharges(),
+      rerollCost: rerollCostForCount(this.upgradeRerolls),
+      rerollCount: this.upgradeRerolls,
+      rerollAvailable: this._state === 'upgrade' && this.tokenWallet >= rerollCostForCount(this.upgradeRerolls),
+      creditUpgradePicksRemaining: this.creditUpgradePicksRemaining,
+      choiceCards: this.currentChoices.map((choice) => (
+        choice.kind === 'deal'
+          ? { kind: 'deal' as const, deal: choice.deal }
+          : { kind: 'upgrade' as const, upgrade: choice.upgrade }
+      )),
+      championCount: this.countChampions(),
+      activeOverheats: this.countActiveVents(),
+      hp: this.hp,
+      maxHp: this.maxHp,
+      score: Math.floor(this.score),
+      wave: this.wave,
+      waveQuota: this.waveQuota,
+      bossHp: this.bossHp,
+      bossMaxHp: this.bossMaxHp,
+      state: this._state,
     };
+  }
+
+  debugOpenDealUpgrade(id: DealId): void {
+    if (!getDealById(id)) return;
+    if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') this.startRun();
+    this.bonusUpgradePick = false;
+    this.creditUpgradePicksRemaining = 0;
+    this.upgradeRerolls = 0;
+    this.upgradeScreenOffersDeal = true;
+    this.currentChoices = this.buildUpgradeChoices(true, id);
+    this.stateTransition('upgrade');
+    this.audio.stopMusic();
+    this.input.reset();
+    this.emit();
+  }
+
+  debugRerollUpgrades(): void {
+    this.rerollUpgrades();
+  }
+
+  debugActiveOverheatCount(): number {
+    return this.countActiveVents();
+  }
+
+  debugDashCharges(): number {
+    return this.dashCharges;
+  }
+
+  debugTryDash(): void {
+    if (this._state !== 'playing') this.startRun();
+    this.tryDash();
+    this.emit();
   }
 
   isWeaponEvolutionActive(weaponId: WeaponId): boolean {
@@ -1797,7 +1980,9 @@ export class FridayGame {
         if (choices.length >= 3) break;
         if (!choices.includes(spec)) choices.push(spec);
       }
-      this.currentChoices = choices.slice(0, 3);
+      this.currentChoices = choices.slice(0, 3).map((upgrade) => ({ kind: 'upgrade' as const, upgrade }));
+      this.upgradeRerolls = 0;
+      this.upgradeScreenOffersDeal = false;
       this.stateTransition('upgrade');
       this.audio.stopMusic();
       this.input.reset();
@@ -1952,10 +2137,13 @@ export class FridayGame {
   private prepareWave(): void {
     this.career.noteMax('bestWaveEver', this.wave);
     this.checkCareerMerits();
-    this.ventSpawnTimer = Math.max(5.5, 9.5 - this.wave * 0.25);
+    this.ventSpawnTimer = this.ventIntervalForWave(Math.max(5.5, 9.5 - this.wave * 0.25));
     this.killsInWave = 0;
     this.spawnedCount = 0;
     this.waveQuota = 18 + this.wave * 7;
+    if (this.isProdCreditPaybackWave() && !isBossWave(this.wave)) {
+      this.waveQuota = Math.round(this.waveQuota * PROD_CREDIT_QUOTA_MUL);
+    }
     this.spawnTimer = 0.5;
     this.waveSpawnDelay = 1.4;
     this.bossSpawned = false;
@@ -1981,11 +2169,16 @@ export class FridayGame {
     this.clearEvolutionRuntime();
     this.beginWaveIncident();
     this.applyPendingElitePenalty();
+    this.applyDealWaveStartEffects();
   }
 
   private dashMaxCooldown(): number {
     const lvl = this.upgrades.dash ?? 0;
     return 2.2 * Math.pow(0.78, lvl);
+  }
+
+  private dashMaxCharges(): number {
+    return this.takenDeals.has('legacyCrutch') ? LEGACY_CRUTCH_DASH_CHARGES : DEFAULT_DASH_CHARGES;
   }
 
   private comboMult(): number {
@@ -2000,6 +2193,120 @@ export class FridayGame {
     this.takenDeals.clear();
     this.tokenWallet = 0;
     this.tokensSpent = 0;
+    this.upgradeRerolls = 0;
+    this.upgradeScreenOffersDeal = false;
+    this.creditUpgradePicksRemaining = 0;
+    this.prodCreditPaybackAt = 0;
+    this.prodCreditPaybackApplied = false;
+    this.dashCharges = DEFAULT_DASH_CHARGES;
+  }
+
+  private takeDeal(id: DealId): void {
+    if (!getDealById(id) || this.takenDeals.has(id)) return;
+    this.takenDeals.add(id);
+    this.applyDealEffects(id);
+  }
+
+  private applyDealEffects(id: DealId): void {
+    if (id === 'untested') {
+      this.maxHp = Math.max(UNTESTED_MIN_MAX_HP, this.maxHp - UNTESTED_MAX_HP_PENALTY);
+      this.hp = Math.max(UNTESTED_MIN_HP, Math.min(this.hp, this.maxHp));
+      return;
+    }
+    if (id === 'legacyCrutch') {
+      if (this.dashCooldown <= 0) this.dashCharges = this.dashMaxCharges();
+      else this.dashCharges = Math.min(this.dashCharges, this.dashMaxCharges());
+      return;
+    }
+    if (id === 'prodCredit') {
+      this.prodCreditPaybackAt = prodCreditPaybackWave(this.wave);
+      this.prodCreditPaybackApplied = false;
+    }
+  }
+
+  private playerProjectileDamageMul(): number {
+    return this.takenDeals.has('untested') ? UNTESTED_DAMAGE_MUL : 1;
+  }
+
+  private ventIntervalForWave(base: number): number {
+    return this.takenDeals.has('fridayEvening') ? base * FRIDAY_EVENING_VENT_INTERVAL_MUL : base;
+  }
+
+  private isProdCreditPaybackWave(): boolean {
+    return this.takenDeals.has('prodCredit')
+      && this.prodCreditPaybackAt > 0
+      && this.wave === this.prodCreditPaybackAt
+      && !this.prodCreditPaybackApplied;
+  }
+
+  private applyDealWaveStartEffects(): void {
+    if (this.takenDeals.has('legacyCrutch') && isLegacyCrutchEliteWave(this.wave)) {
+      for (let i = 0; i < LEGACY_CRUTCH_ELITE_COUNT; i++) this.spawnChampionNearPlayer();
+    }
+    if (!this.isProdCreditPaybackWave()) return;
+    const extra = isBossWave(this.wave) ? PROD_CREDIT_BOSS_ELITES : PROD_CREDIT_REGULAR_ELITES;
+    for (let i = 0; i < extra; i++) this.spawnChampionNearPlayer();
+    this.prodCreditPaybackApplied = true;
+  }
+
+  private spawnChampionNearPlayer(): void {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const a = this.rand() * Math.PI * 2;
+      const d = 12 + this.rand() * 4;
+      let x = this.px + Math.sin(a) * d;
+      let z = this.pz + Math.cos(a) * d;
+      const r = Math.hypot(x, z);
+      if (r > ARENA_RADIUS - 1.5) {
+        x = (x / r) * (ARENA_RADIUS - 1.5);
+        z = (z / r) * (ARENA_RADIUS - 1.5);
+      }
+      if (Math.hypot(x - this.px, z - this.pz) < 8) continue;
+      if (this.spawnEnemy(K_NULL, x, z, false, true)) return;
+    }
+    this.spawnEnemy(K_NULL, this.px + 12, this.pz, false, true);
+  }
+
+  private countActiveVents(): number {
+    let n = 0;
+    for (const v of this.vents) if (v.active) n++;
+    return n;
+  }
+
+  private shouldOfferDealOnCurrentScreen(): boolean {
+    if (this.bonusUpgradePick) return false;
+    if (this.creditUpgradePicksRemaining > 0) return false;
+    if (!shouldOfferDealAfterWave(this.wave)) return false;
+    return listRemainingDeals(this.takenDeals).length > 0;
+  }
+
+  private buildUpgradeChoices(offerDeal: boolean, forcedDealId?: DealId): HudChoiceCard[] {
+    const remainingDeals = listRemainingDeals(this.takenDeals);
+    const forcedDeal = forcedDealId ? getDealById(forcedDealId) : undefined;
+    const canOfferDeal = offerDeal && (!!forcedDeal || remainingDeals.length > 0);
+    const upgradeSlots = canOfferDeal ? 2 : 3;
+    const pool = UPGRADES.filter((u) => (this.upgrades[u.key] ?? 0) < u.maxLevel);
+    const upgrades: UpgradeSpec[] = [];
+    const local = pool.slice();
+    while (upgrades.length < upgradeSlots && local.length > 0) {
+      const idx = Math.floor(this.rand() * local.length);
+      upgrades.push(local[idx]);
+      local.splice(idx, 1);
+    }
+    const coffeeFallback = UPGRADES.find((u) => u.key === 'maxhp')!;
+    while (upgrades.length < upgradeSlots) upgrades.push(coffeeFallback);
+    const choices: HudChoiceCard[] = upgrades.map((upgrade) => ({ kind: 'upgrade' as const, upgrade }));
+    if (!canOfferDeal) {
+      while (choices.length < 3) choices.push({ kind: 'upgrade', upgrade: coffeeFallback });
+      return choices.slice(0, 3);
+    }
+    const deal = forcedDeal ?? pickDealToOffer(this.takenDeals, () => this.rand());
+    if (!deal) {
+      while (choices.length < 3) choices.push({ kind: 'upgrade', upgrade: coffeeFallback });
+      return choices.slice(0, 3);
+    }
+    const slot = Math.min(choices.length, Math.floor(this.rand() * (choices.length + 1)));
+    choices.splice(slot, 0, { kind: 'deal', deal });
+    return choices.slice(0, 3);
   }
 
   private tryUnlockEvolutionForUpgrade(key: UpgradeKey): EvolutionDefinition | null {
@@ -2038,21 +2345,9 @@ export class FridayGame {
   }
 
   private openUpgradeSelection(): void {
-    const pool = UPGRADES.filter((u) => (this.upgrades[u.key] ?? 0) < u.maxLevel);
-    const choices: UpgradeSpec[] = [];
-    const local = pool.slice();
-    while (choices.length < 3 && local.length > 0) {
-      const idx = Math.floor(this.rand() * local.length);
-      choices.push(local[idx]);
-      local.splice(idx, 1);
-    }
-    // Fallback coffee card if every upgrade maxed
-    while (choices.length < 3) {
-      const fallback = UPGRADES.find((u) => u.key === 'maxhp')!;
-      if (!choices.includes(fallback)) choices.push(fallback);
-      else break;
-    }
-    this.currentChoices = choices;
+    this.upgradeRerolls = 0;
+    this.upgradeScreenOffersDeal = this.shouldOfferDealOnCurrentScreen();
+    this.currentChoices = this.buildUpgradeChoices(this.upgradeScreenOffersDeal);
     this.stateTransition('upgrade');
     this.audio.stopMusic();
     this.audio.sfx('wave');
@@ -2361,6 +2656,9 @@ export class FridayGame {
     this.bossSpawned = true;
     this.bossName = this.wave >= 10 ? 'Король Техдолга' : this.wave >= 15 ? 'Монолит Продакшна' : 'Легаси-Монолит';
     this.bossMaxHp = (720 + this.wave * 210) * diff.hpMul;
+    if (this.takenDeals.has('prodCredit') && this.wave === this.prodCreditPaybackAt) {
+      this.bossMaxHp *= PROD_CREDIT_BOSS_HP_MUL;
+    }
     this.bossHp = this.bossMaxHp;
     if (ox !== undefined && oz !== undefined) {
       this.bossX = ox;
@@ -2491,7 +2789,7 @@ export class FridayGame {
     this.eBulletPool.push(b);
   }
 
-  private spawnPickup(kind: number, x: number, z: number, value: number): void {
+  private spawnPickup(kind: number, x: number, z: number, value: number, doubled = false): void {
     if (kind === 0 && this.pickups.length >= MAX_PICKUPS) return;
     const p = this.pickupPool.pop();
     if (!p) return;
@@ -2507,6 +2805,11 @@ export class FridayGame {
     p.value = value;
     p.alive = true;
     this.pickups.push(p);
+    if (!doubled && kind === 0 && this.takenDeals.has('fridayEvening')) {
+      for (let extra = 1; extra < FRIDAY_EVENING_SHARD_MUL; extra++) {
+        this.spawnPickup(0, x, z, value, true);
+      }
+    }
   }
 
   private releasePickupAt(i: number): void {
@@ -2593,8 +2896,14 @@ export class FridayGame {
   // ───────────────────────── Combat actions ─────────────────────────
 
   private tryDash(): void {
-    if (this.dashCooldown > 0 || this.dashTimer > 0) return;
-    this.dashCooldown = this.dashMaxCooldown();
+    if (this.dashTimer > 0) return;
+    if (this.dashCharges <= 0) {
+      if (this.dashCooldown > 0) return;
+      this.dashCharges = this.dashMaxCharges();
+    }
+    if (this.dashCharges <= 0) return;
+    this.dashCharges--;
+    if (this.dashCharges <= 0) this.dashCooldown = this.dashMaxCooldown();
     this.dashTimer = 0.19;
     this.dashCounter++;
     this.invuln = Math.max(this.invuln, 0.34);
@@ -2939,6 +3248,7 @@ export class FridayGame {
       if (this.input.consumeAction('Digit1')) this.pickUpgrade(0);
       else if (this.input.consumeAction('Digit2')) this.pickUpgrade(1);
       else if (this.input.consumeAction('Digit3')) this.pickUpgrade(2);
+      else if (this.input.consumeAction('KeyR')) this.rerollUpgrades();
       this.input.clearActions();
       this.updateParticles(dt);
       this.updateLabels(dt);
@@ -2992,7 +3302,9 @@ export class FridayGame {
     this.runTime += dt;
     this.shoutCooldown = Math.max(0, this.shoutCooldown - dt);
     this.invuln = Math.max(0, this.invuln - dt);
+    const dashWasCooling = this.dashCooldown > 0;
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    if (dashWasCooling && this.dashCooldown <= 0) this.dashCharges = this.dashMaxCharges();
     if (this.debugFireLocked) this.fireCd = 999;
     else this.fireCd -= dt;
     this.gunRecoil = Math.max(0, this.gunRecoil - dt * 10);
@@ -3153,7 +3465,7 @@ export class FridayGame {
       this.fireCd = 1 / (w.baseRate * Math.pow(1.2, frLvl));
       this.shotCounter++;
       this.shotsFired++;
-      const dmg = w.baseDamage * Math.pow(1.28, dmgLvl) * this.careerDamageMul;
+      const dmg = w.baseDamage * Math.pow(1.28, dmgLvl) * this.careerDamageMul * this.playerProjectileDamageMul();
       const bSpeed = w.projSpeed * (1 + 0.12 * dmgLvl);
       const muzzleX = this.px + Math.sin(targetAngle) * 1.35;
       const muzzleZ = this.pz + Math.cos(targetAngle) * 1.35;
@@ -3194,7 +3506,7 @@ export class FridayGame {
 
       const rocketLvl = this.upgrades.rockets ?? 0;
       if (rocketLvl > 0 && this.shotCounter % Math.max(4, 9 - rocketLvl) === 0) {
-        this.spawnBullet(muzzleX, muzzleZ, targetAngle, bSpeed * 0.82, 21 * Math.pow(1.28, dmgLvl) * (2.2 + rocketLvl * 0.6), true, false);
+        this.spawnBullet(muzzleX, muzzleZ, targetAngle, bSpeed * 0.82, 21 * Math.pow(1.28, dmgLvl) * (2.2 + rocketLvl * 0.6) * this.playerProjectileDamageMul(), true, false);
       }
       this.gunRecoil = 1;
       this.audio.sfx('shoot');
@@ -3852,20 +4164,7 @@ export class FridayGame {
     if (!this.pendingElitePenalty) return;
     this.pendingElitePenalty = false;
     this.elitePenaltyAppliedThisWave = true;
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const a = this.rand() * Math.PI * 2;
-      const d = 12 + this.rand() * 4;
-      let x = this.px + Math.sin(a) * d;
-      let z = this.pz + Math.cos(a) * d;
-      const r = Math.hypot(x, z);
-      if (r > ARENA_RADIUS - 1.5) {
-        x = (x / r) * (ARENA_RADIUS - 1.5);
-        z = (z / r) * (ARENA_RADIUS - 1.5);
-      }
-      if (Math.hypot(x - this.px, z - this.pz) < 8) continue;
-      if (this.spawnEnemy(K_NULL, x, z, false, true)) return;
-    }
-    this.spawnEnemy(K_NULL, this.px + 12, this.pz, false, true);
+    this.spawnChampionNearPlayer();
   }
 
   private updateIncidents(dt: number): void {
@@ -4140,7 +4439,7 @@ export class FridayGame {
     if (this.wave >= 3 && this.waveSpawnDelay <= 0) {
       this.ventSpawnTimer -= dt;
       if (this.ventSpawnTimer <= 0) {
-        this.ventSpawnTimer = Math.max(8.0, 17.5 - this.wave * 0.6);
+        this.ventSpawnTimer = this.ventIntervalForWave(Math.max(8.0, 17.5 - this.wave * 0.6));
         const count = this.wave >= 9 ? 2 : 1;
         let spawned = 0;
         for (let attempt = 0; attempt < 12 && spawned < count; attempt++) {
