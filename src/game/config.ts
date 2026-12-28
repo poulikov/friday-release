@@ -238,4 +238,6 @@ export const CRASH_LINES: Record<string, string> = {
   rootkit: 'PrivilegeEscalationError: руткит получил root-доступ к боту',
   bomb: 'ForkBombError: процесс форкнулся так сильно, что уронил соседа',
   overheat: 'ThermalThrottleException: серверный шкаф перегрелся вместе с тобой',
+  scanner: 'AutotestScanException: сканер автотестов прошил бота лучом проверки',
+  sector: 'CanarySectorException: канареечный сектор пола ушёл в офлайн вместе с ботом',
 };

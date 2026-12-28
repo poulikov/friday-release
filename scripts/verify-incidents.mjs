@@ -111,9 +111,11 @@ const debug = {
     if (cards[idx]?.kind === "deal") {
       const upgradeIdx = cards.findIndex((card) => card.kind === "upgrade");
       window.__gameDebug.pickUpgrade(upgradeIdx >= 0 ? upgradeIdx : idx);
-      return;
+    } else {
+      window.__gameDebug.pickUpgrade(idx);
     }
-    window.__gameDebug.pickUpgrade(idx);
+    const gate = window.__gameDebug.gate?.();
+    if (gate?.gatePhase) window.__gameDebug.enterGate("coffeeRoom");
   }, i),
   kills: (n) => page.evaluate((k) => window.__gameDebug.setKillsInWave(k), n),
   vent: (x, z, r) => page.evaluate(([vx, vz, vr]) => window.__gameDebug.activateVent(vx, vz, vr), [x, z, r]),
@@ -205,6 +207,10 @@ async function advanceToNextWave() {
   await debug.pick(0);
   current = await debug.incident();
   if (current.state === "upgrade") await debug.pick(0);
+  await page.evaluate(() => {
+    const gate = window.__gameDebug.gate?.();
+    if (gate?.gatePhase) window.__gameDebug.enterGate("coffeeRoom");
+  });
   return debug.incident();
 }
 
@@ -375,6 +381,8 @@ snap = await page.evaluate(() => {
   const cards = window.__fridayGame?.snapshot?.()?.choiceCards ?? [];
   const upgradeIdx = cards.findIndex((card) => card.kind === "upgrade");
   window.__gameDebug.pickUpgrade(upgradeIdx >= 0 ? upgradeIdx : 0);
+  const gate = window.__gameDebug.gate?.();
+  if (gate?.gatePhase) window.__gameDebug.enterGate("coffeeRoom");
   return window.__gameDebug.incident();
 });
 assert(snap.wave === 3, `expected wave 3, got ${snap.wave}`);

@@ -755,6 +755,48 @@ export function updateEnvironment(env: EnvironmentRig, t: number): void {
   env.beaconMat.emissiveIntensity = 1.2 + Math.sin(t * 4) * 0.5;
 }
 
+/** Staging server rack cover: 3.2 x 1.6 footprint, ~4 units tall. */
+export function buildServerRackGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(part(new THREE.BoxGeometry(3.2, 3.7, 1.6), 0x1b3344, 0, 1.95, 0));
+  parts.push(part(new THREE.BoxGeometry(3.28, 0.18, 1.68), 0x0f2230, 0, 3.86, 0));
+  parts.push(part(new THREE.BoxGeometry(3.28, 0.16, 1.68), 0x0b1a26, 0, 0.12, 0));
+  for (let i = 0; i < 5; i++) {
+    const y = 0.55 + i * 0.62;
+    parts.push(part(new THREE.BoxGeometry(2.85, 0.42, 0.08), 0x123044, 0, y, 0.82));
+    parts.push(part(new THREE.BoxGeometry(0.18, 0.12, 0.06), i % 2 === 0 ? 0xd4ff4a : 0x33e6dc, -1.15, y, 0.88));
+    parts.push(part(new THREE.BoxGeometry(0.18, 0.12, 0.06), 0xffd43b, 1.15, y, 0.88));
+  }
+  parts.push(part(new THREE.BoxGeometry(0.12, 3.5, 1.45), 0x24485c, -1.52, 1.95, 0));
+  parts.push(part(new THREE.BoxGeometry(0.12, 3.5, 1.45), 0x24485c, 1.52, 1.95, 0));
+  return merged(parts);
+}
+
+/** Production corner column, similar footprint to a staging rack. */
+export function buildProdColumnGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(part(new THREE.BoxGeometry(3.2, 4.05, 1.6), 0x6a2430, 0, 2.05, 0));
+  parts.push(part(new THREE.BoxGeometry(3.36, 0.22, 1.76), 0x8a3040, 0, 4.12, 0));
+  parts.push(part(new THREE.BoxGeometry(3.36, 0.2, 1.76), 0x3a1018, 0, 0.12, 0));
+  parts.push(part(new THREE.BoxGeometry(2.4, 0.18, 0.12), 0xff2e4c, 0, 3.35, 0.82));
+  parts.push(part(new THREE.BoxGeometry(2.4, 0.18, 0.12), 0xff4b63, 0, 2.15, 0.82));
+  parts.push(part(new THREE.BoxGeometry(0.22, 3.6, 0.22), 0xff2e4c, -1.35, 2.0, 0.62));
+  parts.push(part(new THREE.BoxGeometry(0.22, 3.6, 0.22), 0xff2e4c, 1.35, 2.0, 0.62));
+  return merged(parts);
+}
+
+/** Deploy gate portal: ring on a short pedestal, readable from the twin-stick camera. */
+export function buildGateGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(part(new THREE.CylinderGeometry(1.55, 1.75, 0.28, 18), 0x1a2433, 0, 0.14, 0));
+  parts.push(part(new THREE.TorusGeometry(1.35, 0.16, 8, 24), 0xffffff, 0, 1.55, 0, Math.PI / 2, 0, 0));
+  parts.push(part(new THREE.TorusGeometry(1.05, 0.08, 8, 20), 0xffffff, 0, 1.55, 0, Math.PI / 2, 0, 0));
+  parts.push(part(new THREE.CircleGeometry(0.95, 20), 0xffffff, 0, 1.55, 0, Math.PI / 2, 0, 0));
+  parts.push(part(new THREE.BoxGeometry(0.22, 1.5, 0.22), 0x8aa0b8, -1.35, 0.85, 0));
+  parts.push(part(new THREE.BoxGeometry(0.22, 1.5, 0.22), 0x8aa0b8, 1.35, 0.85, 0));
+  return merged(parts);
+}
+
 /** Ground ring used by canary burning zones — unit radius, laid on XZ. */
 export function buildCanaryZoneRingGeometry(): THREE.BufferGeometry {
   const geo = new THREE.RingGeometry(0.78, 1, 40);

@@ -200,8 +200,15 @@ async function waitForUpgradeDom() {
   await waitUntil(async () => (await page.locator(".upgrade-card").count()) === 3, 2500, "three upgrade cards");
 }
 
+async function passGateIfNeeded() {
+  const gate = await page.evaluate(() => window.__gameDebug.gate?.());
+  if (!gate?.gatePhase) return;
+  await page.evaluate(() => window.__gameDebug.enterGate("coffeeRoom"));
+}
+
 async function waitForPlaying() {
   await waitUntil(async () => (await debug.deals()).state === "playing", 2500, "playing state");
+  await passGateIfNeeded();
 }
 
 async function collectPickup(kind, value = 15) {

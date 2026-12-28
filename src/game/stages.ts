@@ -1,6 +1,6 @@
 /**
- * Release-pipeline stage registry for «Пайплайн сред» (#27 / #52).
- * Arena rules, gate choice, HUD, banners, and audio land in later issues.
+ * Release-pipeline stage registry for «Пайплайн сред» (#27 / #52 / #53).
+ * HUD labels, banners, and audio land in later issues.
  */
 
 export type StageId = 'dev' | 'staging' | 'preprod' | 'prod';
@@ -304,6 +304,355 @@ export function stageOrdinal(id: StageId): number {
 export function isLastWaveOfStage(wave: number): boolean {
   const n = Math.floor(wave);
   return n === 3 || n === 6 || n === 9;
+}
+
+export type GateId = 'urgentPatch' | 'coffeeRoom';
+
+export const GATE_IDS: readonly GateId[] = ['urgentPatch', 'coffeeRoom'];
+
+export interface GateDescriptor {
+  id: GateId;
+  name: string;
+  description: string;
+}
+
+export const GATES: Record<GateId, GateDescriptor> = {
+  urgentPatch: {
+    id: 'urgentPatch',
+    name: 'Срочный патч',
+    description: 'Следующий этап сложнее, но сразу даётся ещё один выбор апгрейда',
+  },
+  coffeeRoom: {
+    id: 'coffeeRoom',
+    name: 'Кофе-комната',
+    description: 'HP восстанавливается полностью и даётся один бесплатный переброс карточек',
+  },
+};
+
+export function isGateId(value: string): value is GateId {
+  return (GATE_IDS as readonly string[]).includes(value);
+}
+
+export function getGate(id: GateId): GateDescriptor {
+  return GATES[id];
+}
+
+/** Staging cover racks: four diagonal covers, 10 units from center. */
+export const STAGING_COVER_DISTANCE = 10;
+/** Production corner columns: four diagonal covers, 15 units from center. */
+export const PROD_COLUMN_DISTANCE = 15;
+export const COVER_WIDTH = 3.2;
+export const COVER_DEPTH = 1.6;
+export const COVER_HEIGHT = 4;
+export const COVER_SPAWN_CLEARANCE = 1.5;
+export const PLAYER_COVER_RADIUS = 0.85;
+export const BOSS_COVER_RADIUS = 2.4;
+export const ENEMY_BULLET_COVER_RADIUS = 0.28;
+
+export const SCANNER_INTERVAL = 9;
+export const SCANNER_FIRST_DELAY_WAVE4 = 5;
+export const SCANNER_WARN_DURATION = 1.4;
+export const SCANNER_ACTIVE_DURATION = 0.45;
+export const SCANNER_WIDTH = 2.4;
+export const SCANNER_DAMAGE = 14;
+export const SCANNER_CENTER_JITTER = 3.2;
+
+export const SECTOR_INTERVAL = 11;
+export const SECTOR_WARN_DURATION = 1.6;
+export const SECTOR_ACTIVE_DURATION = 3;
+export const SECTOR_DAMAGE = 8;
+export const SECTOR_TICK = 0.5;
+
+export const CONVEYOR_WIDTH = 4;
+export const CONVEYOR_SPEED = 3.5;
+export const CONVEYOR_INTERVAL = 8;
+export const CONVEYOR_WARN_DURATION = 1;
+
+export const GATE_DISTANCE = 11;
+export const GATE_ENTER_RADIUS = 2.2;
+export const GATE_TIMEOUT = 25;
+
+export const URGENT_PATCH_HP_MUL = 1.15;
+export const URGENT_PATCH_SPAWN_INTERVAL_MUL = 0.9;
+
+export interface CoverObstacle {
+  x: number;
+  z: number;
+  yaw: number;
+  halfW: number;
+  halfD: number;
+  height: number;
+}
+
+export interface ScannerBeam {
+  /** Unit direction of the beam travel / strip axis. */
+  dirX: number;
+  dirZ: number;
+  /** Point the infinite strip passes through (near arena center). */
+  originX: number;
+  originZ: number;
+  width: number;
+}
+
+export interface ConveyorLane {
+  axis: 'x' | 'z';
+  dir: 1 | -1;
+  warning: boolean;
+}
+
+export interface GatePlacement {
+  id: GateId;
+  x: number;
+  z: number;
+}
+
+export function coversForStage(stageId: StageId): CoverObstacle[] {
+  if (stageId === 'staging') return placeDiagonalCovers(STAGING_COVER_DISTANCE);
+  if (stageId === 'prod') return placeDiagonalCovers(PROD_COLUMN_DISTANCE);
+  return [];
+}
+
+export function placeDiagonalCovers(distance: number): CoverObstacle[] {
+  const covers: CoverObstacle[] = [];
+  for (let i = 0; i < 4; i++) {
+    const angle = Math.PI / 4 + (i * Math.PI) / 2;
+    covers.push({
+      x: Math.sin(angle) * distance,
+      z: Math.cos(angle) * distance,
+      yaw: angle,
+      halfW: COVER_WIDTH / 2,
+      halfD: COVER_DEPTH / 2,
+      height: COVER_HEIGHT,
+    });
+  }
+  return covers;
+}
+
+export function worldToCoverLocal(cover: CoverObstacle, x: number, z: number): { lx: number; lz: number } {
+  const dx = x - cover.x;
+  const dz = z - cover.z;
+  const c = Math.cos(cover.yaw);
+  const s = Math.sin(cover.yaw);
+  return {
+    lx: dx * c - dz * s,
+    lz: dx * s + dz * c,
+  };
+}
+
+export function coverLocalToWorld(cover: CoverObstacle, lx: number, lz: number): { x: number; z: number } {
+  const c = Math.cos(cover.yaw);
+  const s = Math.sin(cover.yaw);
+  return {
+    x: cover.x + lx * c + lz * s,
+    z: cover.z - lx * s + lz * c,
+  };
+}
+
+export function pointHitsCover(
+  x: number,
+  z: number,
+  cover: CoverObstacle,
+  clearance = 0,
+  radius = 0,
+): boolean {
+  const { lx, lz } = worldToCoverLocal(cover, x, z);
+  const pad = clearance + radius;
+  return Math.abs(lx) <= cover.halfW + pad && Math.abs(lz) <= cover.halfD + pad;
+}
+
+export function pointHitsAnyCover(
+  x: number,
+  z: number,
+  covers: readonly CoverObstacle[],
+  clearance = 0,
+  radius = 0,
+): boolean {
+  for (const cover of covers) {
+    if (pointHitsCover(x, z, cover, clearance, radius)) return true;
+  }
+  return false;
+}
+
+export function resolveCoverCollision(
+  x: number,
+  z: number,
+  radius: number,
+  covers: readonly CoverObstacle[],
+): { x: number; z: number } {
+  let px = x;
+  let pz = z;
+  for (let iter = 0; iter < 4; iter++) {
+    let pushed = false;
+    for (const cover of covers) {
+      const resolved = pushCircleOutOfCover(px, pz, radius, cover);
+      if (resolved.x !== px || resolved.z !== pz) {
+        px = resolved.x;
+        pz = resolved.z;
+        pushed = true;
+      }
+    }
+    if (!pushed) break;
+  }
+  return { x: px, z: pz };
+}
+
+function pushCircleOutOfCover(
+  x: number,
+  z: number,
+  radius: number,
+  cover: CoverObstacle,
+): { x: number; z: number } {
+  const { lx, lz } = worldToCoverLocal(cover, x, z);
+  const hw = cover.halfW + radius;
+  const hd = cover.halfD + radius;
+  if (Math.abs(lx) >= hw || Math.abs(lz) >= hd) return { x, z };
+
+  const penX = hw - Math.abs(lx);
+  const penZ = hd - Math.abs(lz);
+  let nlx = lx;
+  let nlz = lz;
+  if (penX < penZ) nlx = (lx >= 0 ? 1 : -1) * hw;
+  else nlz = (lz >= 0 ? 1 : -1) * hd;
+  return coverLocalToWorld(cover, nlx, nlz);
+}
+
+export function segmentHitsCover(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cover: CoverObstacle,
+  radius = 0,
+): boolean {
+  const steps = 8;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    if (pointHitsCover(ax + (bx - ax) * t, az + (bz - az) * t, cover, 0, radius)) return true;
+  }
+  return false;
+}
+
+export function steerAroundCovers(
+  x: number,
+  z: number,
+  targetX: number,
+  targetZ: number,
+  radius: number,
+  covers: readonly CoverObstacle[],
+): { x: number; z: number } {
+  let dx = targetX - x;
+  let dz = targetZ - z;
+  const dist = Math.hypot(dx, dz) || 0.001;
+  dx /= dist;
+  dz /= dist;
+
+  for (const cover of covers) {
+    if (!segmentHitsCover(x, z, targetX, targetZ, cover, radius + 0.35)) continue;
+    const toCoverX = cover.x - x;
+    const toCoverZ = cover.z - z;
+    const side = dx * toCoverZ - dz * toCoverX >= 0 ? 1 : -1;
+    const tx = -dz * side;
+    const tz = dx * side;
+    dx = dx * 0.28 + tx * 0.92;
+    dz = dz * 0.28 + tz * 0.92;
+    const n = Math.hypot(dx, dz) || 0.001;
+    return { x: dx / n, z: dz / n };
+  }
+  return { x: dx, z: dz };
+}
+
+export function pickScannerBeam(rand: () => number): ScannerBeam {
+  const angle = rand() * Math.PI * 2;
+  const dirX = Math.sin(angle);
+  const dirZ = Math.cos(angle);
+  const perpX = dirZ;
+  const perpZ = -dirX;
+  const offset = (rand() * 2 - 1) * SCANNER_CENTER_JITTER;
+  return {
+    dirX,
+    dirZ,
+    originX: perpX * offset,
+    originZ: perpZ * offset,
+    width: SCANNER_WIDTH,
+  };
+}
+
+export function pointHitsScannerBeam(x: number, z: number, beam: ScannerBeam, radius = 0): boolean {
+  const perpX = beam.dirZ;
+  const perpZ = -beam.dirX;
+  const dist = Math.abs((x - beam.originX) * perpX + (z - beam.originZ) * perpZ);
+  return dist <= beam.width / 2 + radius;
+}
+
+/** Four floor sectors split by the arena diagonals. */
+export function sectorIndexAt(x: number, z: number): number {
+  if (Math.abs(x) >= Math.abs(z)) return x >= 0 ? 0 : 1;
+  return z >= 0 ? 2 : 3;
+}
+
+export function pickDisabledSector(rand: () => number, previous: number | null): number {
+  const choices = [0, 1, 2, 3].filter((idx) => idx !== previous);
+  const idx = Math.min(choices.length - 1, Math.floor(rand() * choices.length));
+  return choices[idx] ?? 0;
+}
+
+export function pointInConveyorLane(x: number, z: number, axis: 'x' | 'z', width = CONVEYOR_WIDTH): boolean {
+  const half = width / 2;
+  return axis === 'x' ? Math.abs(z) <= half : Math.abs(x) <= half;
+}
+
+export function conveyorPush(
+  x: number,
+  z: number,
+  lanes: readonly ConveyorLane[],
+  speed = CONVEYOR_SPEED,
+): { vx: number; vz: number } {
+  let vx = 0;
+  let vz = 0;
+  for (const lane of lanes) {
+    if (!pointInConveyorLane(x, z, lane.axis)) continue;
+    if (lane.axis === 'x') vx += lane.dir * speed;
+    else vz += lane.dir * speed;
+  }
+  return { vx, vz };
+}
+
+export function shouldOpenGatesAfterWave(wave: number, endless: boolean): boolean {
+  const n = Math.floor(wave);
+  if (n === 10 && !endless) return false;
+  if (n === 3 || n === 6 || n === 9) return true;
+  return endless && n >= 12 && n % 3 === 0;
+}
+
+export function nextStageAfterWave(wave: number): StageId {
+  return stageIdForWave(Math.floor(wave) + 1);
+}
+
+export function placeGates(rand: () => number): GatePlacement[] {
+  const urgentLeft = rand() < 0.5;
+  const leftId: GateId = urgentLeft ? 'urgentPatch' : 'coffeeRoom';
+  const rightId: GateId = urgentLeft ? 'coffeeRoom' : 'urgentPatch';
+  return [
+    { id: leftId, x: -GATE_DISTANCE, z: 0 },
+    { id: rightId, x: GATE_DISTANCE, z: 0 },
+  ];
+}
+
+export function nearestGate(px: number, pz: number, gates: readonly GatePlacement[]): GatePlacement | null {
+  let best: GatePlacement | null = null;
+  let bestD = Infinity;
+  for (const gate of gates) {
+    const d = Math.hypot(px - gate.x, pz - gate.z);
+    if (d < bestD) {
+      bestD = d;
+      best = gate;
+    }
+  }
+  return best;
+}
+
+export function firstScannerDelayForWave(wave: number): number {
+  return Math.floor(wave) === 4 ? SCANNER_FIRST_DELAY_WAVE4 : SCANNER_INTERVAL;
 }
 
 function lerpChannel(a: number, b: number, t: number): number {
