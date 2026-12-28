@@ -1,5 +1,6 @@
 import type { WeaponId } from './career';
 import type { UpgradeKey } from './config';
+import type { DealId } from './deals';
 import type { EvolutionId } from './evolutions';
 import { FridayGame } from './game';
 
@@ -59,6 +60,9 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     applyUpgrade: (key: UpgradeKey) => current?.debugApplyUpgrade(key),
     unlockEvolution: (id: EvolutionId) => current?.debugUnlockEvolution(id),
     evolutions: () => current?.debugEvolutionSnapshot(),
+    setTokenWallet: (count: number) => current?.debugSetTokenWallet(count),
+    takeDeal: (id: DealId) => current?.debugTakeDeal(id),
+    deals: () => current?.debugDealSnapshot(),
     equipWeapon: (id: WeaponId) => current?.equipWeapon(id),
     continueEndless: () => current?.continueEndless(),
     lockFire: (locked: boolean) => current?.debugLockFire(locked),
