@@ -46,6 +46,12 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     startRun: () => current?.startRun(),
     pickUpgrade: (index: number) => current?.pickUpgrade(index),
     pause: () => current?.togglePause(),
+    setPlayerPos: (x: number, z: number) => current?.debugSetPlayerPos(x, z),
+    clearEnemies: () => current?.debugClearEnemies(),
+    setHotfix: (value: number) => current?.debugSetHotfix(value),
+    setHp: (hp: number, maxHp?: number) => current?.debugSetHp(hp, maxHp),
+    setMagnet: (level: number) => current?.debugSetMagnet(level),
+    lockFire: (locked: boolean) => current?.debugLockFire(locked),
     hotfix: () => {
       const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
       if (g) {

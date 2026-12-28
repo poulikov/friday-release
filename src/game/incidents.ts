@@ -1,7 +1,6 @@
 /**
- * Incident framework for «Инциденты в проде» (#25 / #28).
- * Playable mechanics and 3D targets land in #29; this module owns types, constants,
- * scheduling helpers, and safe spawn-point selection.
+ * Incident framework and playable objectives for «Инциденты в проде» (#25 / #28 / #29).
+ * HUD banner, off-screen arrow, and incident audio land in #30.
  */
 
 import { ARENA_RADIUS } from './config';
@@ -42,14 +41,21 @@ export const INCIDENT_TIMERS: Record<IncidentType, number> = {
 export const SERVICE_HOLD_DURATION = 3.5;
 export const SERVICE_ZONE_RADIUS = 4.2;
 export const PIPELINE_SPAWN_INTERVAL = 4;
+export const PIPELINE_NODE_BASE_HP = 118;
+export const PIPELINE_NODE_RADIUS = 1.75;
+export const PIPELINE_MINI_MIN = 2;
+export const PIPELINE_MINI_MAX = 3;
 export const DEPLOY_ARTIFACT_COUNT = 3;
+export const DEPLOY_ARTIFACT_CLEARANCE = 1.6;
+export const DEPLOY_ARTIFACT_MIN_GAP = 8;
+export const DEPLOY_COLLECT_RADIUS = 1.85;
+export const DEPLOY_HEAL = 25;
+export const DEPLOY_HOTFIX = 40;
+export const INCIDENT_TOKEN_BURST = 10;
+export const INCIDENT_TOKEN_VALUE = 14;
 
-/**
- * Until #29 ships the three playable mechanics, auto-trigger stays off so a
- * normal run never leaves the player with an unsolvable incident and a penalty.
- * The scheduler and state machine still run; debug hooks exercise them.
- */
-export const INCIDENTS_AUTO_ENABLED = false;
+/** Auto-trigger is on now that all three incidents have playable objectives. */
+export const INCIDENTS_AUTO_ENABLED = true;
 
 export interface IncidentVent {
   active: boolean;
@@ -71,9 +77,11 @@ export function shouldScheduleIncident(wave: number): boolean {
   return wave >= INCIDENT_MIN_WAVE && !isBossWave(wave);
 }
 
-export function pickIncidentType(rand: () => number): IncidentType {
-  const idx = Math.min(INCIDENT_TYPES.length - 1, Math.floor(rand() * INCIDENT_TYPES.length));
-  return INCIDENT_TYPES[idx] ?? 'service';
+export function pickIncidentType(rand: () => number, previous?: IncidentType | null): IncidentType {
+  const pool = previous ? INCIDENT_TYPES.filter((type) => type !== previous) : INCIDENT_TYPES;
+  const choices = pool.length > 0 ? pool : INCIDENT_TYPES;
+  const idx = Math.min(choices.length - 1, Math.floor(rand() * choices.length));
+  return choices[idx] ?? 'service';
 }
 
 export function pickIncidentDelay(rand: () => number): number {
@@ -87,6 +95,14 @@ export function incidentTimerFor(type: IncidentType): number {
 export function incidentQuotaReached(killsInWave: number, waveQuota: number): boolean {
   if (waveQuota <= 0) return false;
   return killsInWave / waveQuota >= INCIDENT_QUOTA_TRIGGER;
+}
+
+export function pipelineHpScale(wave: number): number {
+  return 1 + (Math.max(1, wave) - 1) * 0.21;
+}
+
+export function pipelineNodeMaxHp(wave: number, hpMul = 1): number {
+  return PIPELINE_NODE_BASE_HP * pipelineHpScale(wave) * hpMul;
 }
 
 export function incidentOverlapsVent(
@@ -157,4 +173,60 @@ export function pickIncidentSpawnPoint(
   }
 
   return clampToSpawnRadius(best.x, best.z, radius);
+}
+
+function artifactSeparated(point: IncidentSpawnPoint, placed: readonly IncidentSpawnPoint[], minGap: number): boolean {
+  for (const other of placed) {
+    if (Math.hypot(point.x - other.x, point.z - other.z) < minGap) return false;
+  }
+  return true;
+}
+
+/**
+ * Place deploy artifacts on well-spaced points inside the incident spawn radius,
+ * avoiding active rack-overheat vents.
+ */
+export function pickDeployArtifactPoints(
+  rand: () => number,
+  vents: readonly IncidentVent[],
+  count = DEPLOY_ARTIFACT_COUNT,
+  minGap = DEPLOY_ARTIFACT_MIN_GAP,
+  clearance = DEPLOY_ARTIFACT_CLEARANCE,
+  maxRadius = INCIDENT_SPAWN_RADIUS,
+): IncidentSpawnPoint[] {
+  const points: IncidentSpawnPoint[] = [];
+  const radius = Math.min(maxRadius, ARENA_RADIUS);
+
+  for (let n = 0; n < count; n++) {
+    let chosen: IncidentSpawnPoint | null = null;
+    for (let attempt = 0; attempt < 72; attempt++) {
+      const candidate = pickIncidentSpawnPoint(rand, vents, clearance, radius);
+      if (artifactSeparated(candidate, points, minGap) && !incidentOverlapsVent(candidate.x, candidate.z, vents, clearance)) {
+        chosen = candidate;
+        break;
+      }
+    }
+    if (!chosen) {
+      let best: IncidentSpawnPoint | null = null;
+      let bestScore = -Infinity;
+      for (let ring = 0; ring < 3; ring++) {
+        const dist = Math.min(radius, 9 + ring * 3 + (n % 2) * 1.5);
+        for (let i = 0; i < 36; i++) {
+          const angle = (i / 36) * Math.PI * 2 + n * 0.7;
+          const candidate = clampToSpawnRadius(Math.sin(angle) * dist, Math.cos(angle) * dist, radius);
+          if (incidentOverlapsVent(candidate.x, candidate.z, vents, clearance)) continue;
+          let nearest = points.length === 0 ? minGap : Infinity;
+          for (const other of points) nearest = Math.min(nearest, Math.hypot(candidate.x - other.x, candidate.z - other.z));
+          if (nearest > bestScore) {
+            bestScore = nearest;
+            best = candidate;
+          }
+        }
+      }
+      chosen = best ?? pickIncidentSpawnPoint(rand, vents, clearance, radius);
+    }
+    points.push(chosen);
+  }
+
+  return points;
 }
