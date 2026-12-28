@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { getStage, type StageId, type StageVisualTheme } from './stages';
 
 type Rgb = [number, number, number];
 
@@ -385,22 +386,42 @@ export function buildBossRig(): BossRig {
   return { root, body, screenMat, ring, legs };
 }
 
-function makeCircuitTexture(): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
+function createCircuitCanvases(): {
+  mapCanvas: HTMLCanvasElement;
+  emissiveCanvas: HTMLCanvasElement;
+  map: THREE.CanvasTexture;
+  emissive: THREE.CanvasTexture;
+} {
   const size = 1024;
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0c1a2b';
+  const mapCanvas = document.createElement('canvas');
+  mapCanvas.width = mapCanvas.height = size;
+  const emissiveCanvas = document.createElement('canvas');
+  emissiveCanvas.width = emissiveCanvas.height = size;
+  const map = new THREE.CanvasTexture(mapCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const emissive = new THREE.CanvasTexture(emissiveCanvas);
+  emissive.colorSpace = THREE.SRGBColorSpace;
+  return { mapCanvas, emissiveCanvas, map, emissive };
+}
+
+function paintCircuitTexture(
+  mapCanvas: HTMLCanvasElement,
+  emissiveCanvas: HTMLCanvasElement,
+  theme: StageVisualTheme,
+): void {
+  const size = mapCanvas.width;
+  const ctx = mapCanvas.getContext('2d')!;
+  const paint = theme.floorPaint;
+  ctx.fillStyle = paint.fill;
   ctx.fillRect(0, 0, size, size);
 
-  const e = document.createElement('canvas');
-  e.width = e.height = size;
-  const ex = e.getContext('2d')!;
+  const ex = emissiveCanvas.getContext('2d')!;
   ex.fillStyle = '#000000';
   ex.fillRect(0, 0, size, size);
 
   // Fine grid
-  ctx.strokeStyle = 'rgba(51, 230, 220, 0.08)';
+  ctx.strokeStyle = paint.grid;
   ctx.lineWidth = 1;
   for (let i = 0; i <= size; i += 32) {
     ctx.beginPath();
@@ -420,8 +441,8 @@ function makeCircuitTexture(): { map: THREE.CanvasTexture; emissive: THREE.Canva
   for (let i = 0; i < 64; i++) {
     let x = rnd() * size;
     let y = rnd() * size;
-    ex.strokeStyle = i % 3 === 0 ? '#1b7f78' : '#145264';
-    ctx.strokeStyle = 'rgba(51, 230, 220, 0.22)';
+    ex.strokeStyle = i % 3 === 0 ? paint.nodeEmissive : paint.traceAlt;
+    ctx.strokeStyle = paint.trace;
     ex.lineWidth = 3;
     ctx.lineWidth = 2;
     ex.beginPath();
@@ -437,37 +458,48 @@ function makeCircuitTexture(): { map: THREE.CanvasTexture; emissive: THREE.Canva
     }
     ex.stroke();
     ctx.stroke();
-    ex.fillStyle = '#2dd4bf';
+    ex.fillStyle = paint.nodeEmissive;
     ex.beginPath();
     ex.arc(x, y, 5, 0, Math.PI * 2);
     ex.fill();
-    ctx.fillStyle = '#33e6dc';
+    ctx.fillStyle = paint.node;
     ctx.beginPath();
     ctx.arc(x, y, 4, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Concentric arena markings + center badge
-  ctx.strokeStyle = 'rgba(198, 255, 62, 0.22)';
+  ctx.strokeStyle = paint.ring;
   ctx.lineWidth = 5;
   for (const r of [130, 280, 455]) {
     ctx.beginPath();
     ctx.arc(size / 2, size / 2, r, 0, Math.PI * 2);
     ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(198, 255, 62, 0.16)';
-  ctx.font = 'bold 54px monospace';
+  ctx.fillStyle = paint.labelFill;
+  ctx.font = theme.floorLabel.length > 4 ? 'bold 46px monospace' : 'bold 54px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('PROD', size / 2, size / 2 + 18);
+  ctx.fillText(theme.floorLabel, size / 2, size / 2 + 18);
+  ctx.fillStyle = paint.subtitleFill;
   ctx.font = 'bold 18px monospace';
   ctx.fillText('1010  ·  DEPLOY ZONE  ·  0110', size / 2, size / 2 + 52);
+}
 
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  const emissive = new THREE.CanvasTexture(e);
-  emissive.colorSpace = THREE.SRGBColorSpace;
-  return { map, emissive };
+function floorPaintKey(theme: StageVisualTheme): string {
+  const p = theme.floorPaint;
+  return [
+    theme.id,
+    theme.floorLabel,
+    p.fill,
+    p.grid,
+    p.trace,
+    p.traceAlt,
+    p.node,
+    p.nodeEmissive,
+    p.ring,
+    p.labelFill,
+    p.subtitleFill,
+  ].join('|');
 }
 
 function makeServerTextures(): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
@@ -515,38 +547,94 @@ export interface EnvironmentRig {
   dataSeeds: Float32Array;
   beaconMat: THREE.MeshStandardMaterial;
   dummy: THREE.Object3D;
+  floorMat: THREE.MeshStandardMaterial;
+  floorMap: THREE.CanvasTexture;
+  floorEmissiveMap: THREE.CanvasTexture;
+  floorMapCanvas: HTMLCanvasElement;
+  floorEmissiveCanvas: HTMLCanvasElement;
+  floorPaintKey: string;
+  underMat: THREE.MeshStandardMaterial;
+  rimMat: THREE.MeshStandardMaterial;
+  rim2Mat: THREE.MeshStandardMaterial;
+  rackMat: THREE.MeshStandardMaterial;
+  rackMap: THREE.CanvasTexture;
+  rackEmissiveMap: THREE.CanvasTexture;
+  buildingMat: THREE.MeshStandardMaterial;
+  dataCubeMat: THREE.MeshBasicMaterial;
 }
 
-export function buildEnvironment(): EnvironmentRig {
-  const group = new THREE.Group();
+export function applyEnvironmentTheme(
+  env: EnvironmentRig,
+  theme: StageVisualTheme,
+  options: { redrawFloor?: boolean } = {},
+): void {
+  env.floorMat.emissive.setHex(theme.floorEmissive);
+  env.floorMat.emissiveIntensity = theme.floorEmissiveIntensity;
+  env.underMat.color.setHex(theme.underColor);
+  env.rimMat.color.setHex(theme.rimColor);
+  env.rimMat.emissive.setHex(theme.rimEmissive);
+  env.rimMat.emissiveIntensity = theme.rimIntensity;
+  env.rim2Mat.color.setHex(theme.rim2Color);
+  env.rim2Mat.emissive.setHex(theme.rim2Emissive);
+  env.rim2Mat.emissiveIntensity = theme.rim2Intensity;
+  env.rackMat.emissive.setHex(theme.rackEmissive);
+  env.rackMat.emissiveIntensity = theme.rackEmissiveIntensity;
+  env.beaconMat.color.setHex(theme.beaconColor);
+  env.beaconMat.emissive.setHex(theme.beaconEmissive);
+  env.buildingMat.color.setHex(theme.buildingColor);
+  env.buildingMat.emissive.setHex(theme.buildingEmissive);
+  env.buildingMat.emissiveIntensity = theme.buildingEmissiveIntensity;
+  env.dataCubeMat.color.setHex(theme.dataCubeColor);
+  env.dataCubeMat.opacity = theme.dataCubeOpacity;
 
-  const { map, emissive } = makeCircuitTexture();
-  const floor = new THREE.Mesh(
-    new THREE.CylinderGeometry(25.2, 26.4, 1.3, 64),
-    new THREE.MeshStandardMaterial({ map, emissiveMap: emissive, emissive: 0x67f5e8, emissiveIntensity: 0.65, roughness: 0.72, metalness: 0.25 }),
-  );
+  const nextKey = floorPaintKey(theme);
+  if (options.redrawFloor || env.floorPaintKey !== nextKey) {
+    paintCircuitTexture(env.floorMapCanvas, env.floorEmissiveCanvas, theme);
+    env.floorMap.needsUpdate = true;
+    env.floorEmissiveMap.needsUpdate = true;
+    env.floorPaintKey = nextKey;
+  }
+}
+
+export function buildEnvironment(stageId: StageId = 'dev'): EnvironmentRig {
+  const group = new THREE.Group();
+  const theme = getStage(stageId).visualTheme;
+
+  const canvases = createCircuitCanvases();
+  paintCircuitTexture(canvases.mapCanvas, canvases.emissiveCanvas, theme);
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: canvases.map,
+    emissiveMap: canvases.emissive,
+    emissive: theme.floorEmissive,
+    emissiveIntensity: theme.floorEmissiveIntensity,
+    roughness: 0.72,
+    metalness: 0.25,
+  });
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(25.2, 26.4, 1.3, 64), floorMat);
   floor.position.y = -0.65;
   group.add(floor);
 
-  const under = new THREE.Mesh(
-    new THREE.CylinderGeometry(26.4, 22, 2.6, 32),
-    new THREE.MeshStandardMaterial({ color: 0x091320, roughness: 0.85, metalness: 0.3 }),
-  );
+  const underMat = new THREE.MeshStandardMaterial({ color: theme.underColor, roughness: 0.85, metalness: 0.3 });
+  const under = new THREE.Mesh(new THREE.CylinderGeometry(26.4, 22, 2.6, 32), underMat);
   under.position.y = -2.6;
   group.add(under);
 
-  const rim = new THREE.Mesh(
-    new THREE.TorusGeometry(25.25, 0.2, 10, 96),
-    new THREE.MeshStandardMaterial({ color: 0xc6ff3e, emissive: 0x9be318, emissiveIntensity: 1.6 }),
-  );
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: theme.rimColor,
+    emissive: theme.rimEmissive,
+    emissiveIntensity: theme.rimIntensity,
+  });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(25.25, 0.2, 10, 96), rimMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.06;
   group.add(rim);
 
-  const rim2 = new THREE.Mesh(
-    new THREE.TorusGeometry(26.3, 0.12, 8, 96),
-    new THREE.MeshStandardMaterial({ color: 0x33e6dc, emissive: 0x33e6dc, emissiveIntensity: 1.2 }),
-  );
+  const rim2Mat = new THREE.MeshStandardMaterial({
+    color: theme.rim2Color,
+    emissive: theme.rim2Emissive,
+    emissiveIntensity: theme.rim2Intensity,
+  });
+  const rim2 = new THREE.Mesh(new THREE.TorusGeometry(26.3, 0.12, 8, 96), rim2Mat);
   rim2.rotation.x = Math.PI / 2;
   rim2.position.y = -0.4;
   group.add(rim2);
@@ -554,12 +642,20 @@ export function buildEnvironment(): EnvironmentRig {
   // Server racks ring
   const srv = makeServerTextures();
   const rackCount = 12;
-  const racks = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(3.2, 6.8, 3.2),
-    new THREE.MeshStandardMaterial({ map: srv.map, emissiveMap: srv.emissive, emissive: 0xffffff, emissiveIntensity: 1.3, roughness: 0.55, metalness: 0.4 }),
-    rackCount,
-  );
-  const beaconMat = new THREE.MeshStandardMaterial({ color: 0x33e6dc, emissive: 0x33e6dc, emissiveIntensity: 1.6 });
+  const rackMat = new THREE.MeshStandardMaterial({
+    map: srv.map,
+    emissiveMap: srv.emissive,
+    emissive: theme.rackEmissive,
+    emissiveIntensity: theme.rackEmissiveIntensity,
+    roughness: 0.55,
+    metalness: 0.4,
+  });
+  const racks = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 6.8, 3.2), rackMat, rackCount);
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: theme.beaconColor,
+    emissive: theme.beaconEmissive,
+    emissiveIntensity: 1.6,
+  });
   const beacons = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.32, 0.32, 0.5, 8), beaconMat, rackCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < rackCount; i++) {
@@ -581,11 +677,15 @@ export function buildEnvironment(): EnvironmentRig {
 
   // Distant data-city skyline
   const buildingCount = 42;
-  const buildings = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ map: srv.map, emissiveMap: srv.emissive, emissive: 0x67e8f9, emissiveIntensity: 0.45, color: 0x4a6078, roughness: 0.8 }),
-    buildingCount,
-  );
+  const buildingMat = new THREE.MeshStandardMaterial({
+    map: srv.map,
+    emissiveMap: srv.emissive,
+    emissive: theme.buildingEmissive,
+    emissiveIntensity: theme.buildingEmissiveIntensity,
+    color: theme.buildingColor,
+    roughness: 0.8,
+  });
+  const buildings = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), buildingMat, buildingCount);
   for (let i = 0; i < buildingCount; i++) {
     const a = (i / buildingCount) * Math.PI * 2;
     const r = 46 + ((i * 53) % 19);
@@ -601,11 +701,12 @@ export function buildEnvironment(): EnvironmentRig {
 
   // Floating data cubes in background
   const dataCount = 44;
-  const dataCubes = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.45, 0.45, 0.45),
-    new THREE.MeshBasicMaterial({ color: 0x33e6dc, transparent: true, opacity: 0.65 }),
-    dataCount,
-  );
+  const dataCubeMat = new THREE.MeshBasicMaterial({
+    color: theme.dataCubeColor,
+    transparent: true,
+    opacity: theme.dataCubeOpacity,
+  });
+  const dataCubes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), dataCubeMat, dataCount);
   const dataSeeds = new Float32Array(dataCount * 4);
   for (let i = 0; i < dataCount; i++) {
     dataSeeds[i * 4] = i * 2.39996; // golden angle
@@ -615,7 +716,27 @@ export function buildEnvironment(): EnvironmentRig {
   }
   group.add(dataCubes);
 
-  return { group, dataCubes, dataSeeds, beaconMat, dummy: new THREE.Object3D() };
+  return {
+    group,
+    dataCubes,
+    dataSeeds,
+    beaconMat,
+    dummy: new THREE.Object3D(),
+    floorMat,
+    floorMap: canvases.map,
+    floorEmissiveMap: canvases.emissive,
+    floorMapCanvas: canvases.mapCanvas,
+    floorEmissiveCanvas: canvases.emissiveCanvas,
+    floorPaintKey: floorPaintKey(theme),
+    underMat,
+    rimMat,
+    rim2Mat,
+    rackMat,
+    rackMap: srv.map,
+    rackEmissiveMap: srv.emissive,
+    buildingMat,
+    dataCubeMat,
+  };
 }
 
 export function updateEnvironment(env: EnvironmentRig, t: number): void {

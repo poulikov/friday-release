@@ -113,6 +113,7 @@ import {
   buildDroneEnemyGeometry,
   buildDuckGeometry,
   buildEnemyBulletGeometry,
+  applyEnvironmentTheme,
   buildEnvironment,
   buildKeycapGeometry,
   buildMergeGeometry,
@@ -130,6 +131,16 @@ import {
   type EnvironmentRig,
   type PlayerRig,
 } from './models';
+import {
+  STAGE_TRANSITION_DURATION,
+  getStage,
+  isStageId,
+  lerpStageTheme,
+  stageIdForWave,
+  stageOrdinal,
+  type StageId,
+  type StageVisualTheme,
+} from './stages';
 
 export type ScreenState = 'title' | 'playing' | 'paused' | 'upgrade' | 'gameover' | 'victory';
 
@@ -240,6 +251,11 @@ export interface HudSnapshot {
   dashCharges: number;
   dashMaxCharges: number;
   creditUpgrade: boolean;
+  stageId: StageId;
+  stageName: string;
+  stageOrdinal: number;
+  stageStartWave: number;
+  stageEndWave: number | null;
 }
 
 interface ThermalVent {
@@ -522,6 +538,15 @@ export class FridayGame {
   private tmpColor = new THREE.Color();
 
   private env: EnvironmentRig;
+  private hemiLight: THREE.HemisphereLight;
+  private keyLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private stageId: StageId = 'dev';
+  private stageFromTheme: StageVisualTheme = getStage('dev').visualTheme;
+  private stageToTheme: StageVisualTheme = getStage('dev').visualTheme;
+  private stageAppliedTheme: StageVisualTheme = getStage('dev').visualTheme;
+  private stageTransitionElapsed = STAGE_TRANSITION_DURATION;
+  private stageTransitionActive = false;
   private playerRig: PlayerRig;
   private bossRig: BossRig;
   private duckMeshes: THREE.Mesh[] = [];
@@ -754,21 +779,23 @@ export class FridayGame {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
 
-    this.scene.background = new THREE.Color(0x08121f);
-    this.scene.fog = new THREE.FogExp2(0x08121f, 0.014);
+    const devTheme = getStage('dev').visualTheme;
+    this.scene.background = new THREE.Color(devTheme.background);
+    this.scene.fog = new THREE.FogExp2(devTheme.fog, devTheme.fogDensity);
     this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.5, 220);
 
-    const hemi = new THREE.HemisphereLight(0xa8e6ff, 0x1a1030, 1.55);
-    this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff1d6, 2.1);
-    sun.position.set(12, 26, 10);
-    this.scene.add(sun);
-    const rimLight = new THREE.DirectionalLight(0x33e6dc, 1.1);
-    rimLight.position.set(-14, 14, -16);
-    this.scene.add(rimLight);
+    this.hemiLight = new THREE.HemisphereLight(devTheme.hemiSky, devTheme.hemiGround, devTheme.hemiIntensity);
+    this.scene.add(this.hemiLight);
+    this.keyLight = new THREE.DirectionalLight(devTheme.keyColor, devTheme.keyIntensity);
+    this.keyLight.position.set(12, 26, 10);
+    this.scene.add(this.keyLight);
+    this.rimLight = new THREE.DirectionalLight(devTheme.rimLightColor, devTheme.rimLightIntensity);
+    this.rimLight.position.set(-14, 14, -16);
+    this.scene.add(this.rimLight);
 
-    this.env = buildEnvironment();
+    this.env = buildEnvironment('dev');
     this.scene.add(this.env.group);
+    this.resetStageToDev();
 
     for (let i = 0; i < 12; i++) {
       this.vents.push({ active: false, x: 0, z: 0, radius: 3, state: 0, timer: 0, duration: 1.75, tickCd: 0 });
@@ -1094,6 +1121,11 @@ export class FridayGame {
       dashCharges: this.dashCharges,
       dashMaxCharges: this.dashMaxCharges(),
       creditUpgrade: this.creditUpgradePicksRemaining > 0,
+      stageId: this.stageId,
+      stageName: getStage(this.stageId).name,
+      stageOrdinal: stageOrdinal(this.stageId),
+      stageStartWave: getStage(this.stageId).startWave,
+      stageEndWave: getStage(this.stageId).endWave,
     };
   }
 
@@ -1313,6 +1345,7 @@ export class FridayGame {
   startRun(): void {
     this.audio.ensureCtxPublic();
     this.clearWorld();
+    this.resetStageToDev();
     this.seedRng = mulberry32(((Date.now() & 0xfffffff) ^ (this.difficulty.charCodeAt(0) * 7919)) >>> 0);
     const diff = DIFFICULTIES[this.difficulty];
     this.maxHp = diff.playerHp;
@@ -1498,6 +1531,40 @@ export class FridayGame {
   }
 
   // Debug/verification hooks — never rendered in normal UI
+  debugSetStage(id: string): void {
+    if (!isStageId(id)) return;
+    this.beginStageChange(id, true);
+    this.emit();
+  }
+
+  debugStageSnapshot(): {
+    id: StageId;
+    name: string;
+    ordinal: number;
+    startWave: number;
+    endWave: number | null;
+    appliedThemeId: StageId;
+    transitionActive: boolean;
+    transitionProgress: number;
+    wave: number;
+  } {
+    const stage = getStage(this.stageId);
+    const progress = this.stageTransitionActive
+      ? Math.min(1, this.stageTransitionElapsed / STAGE_TRANSITION_DURATION)
+      : 1;
+    return {
+      id: this.stageId,
+      name: stage.name,
+      ordinal: stageOrdinal(this.stageId),
+      startWave: stage.startWave,
+      endWave: stage.endWave,
+      appliedThemeId: this.stageAppliedTheme.id,
+      transitionActive: this.stageTransitionActive,
+      transitionProgress: progress,
+      wave: this.wave,
+    };
+  }
+
   debugJumpToWave(n: number): void {
     if (this._state !== 'playing') this.startRun();
     this.bannerTimer = 0;
@@ -2172,6 +2239,7 @@ export class FridayGame {
     this.resetEvolutions();
     this.resetDeals();
     this.clearEvolutionRuntime();
+    this.resetStageToDev();
     // Death hides the player mesh — always restore it whenever the world is cleared/restarted
     this.playerRig.root.visible = true;
     this.playerRig.body.visible = true;
@@ -2198,6 +2266,7 @@ export class FridayGame {
   }
 
   private prepareWave(): void {
+    this.syncStageToWave();
     this.career.noteMax('bestWaveEver', this.wave);
     this.checkCareerMerits();
     this.ventSpawnTimer = this.ventIntervalForWave(Math.max(5.5, 9.5 - this.wave * 0.25));
@@ -2233,6 +2302,86 @@ export class FridayGame {
     this.beginWaveIncident();
     this.applyPendingElitePenalty();
     this.applyDealWaveStartEffects();
+  }
+
+  private resetStageToDev(): void {
+    this.stageId = 'dev';
+    const theme = getStage('dev').visualTheme;
+    this.stageFromTheme = theme;
+    this.stageToTheme = theme;
+    this.stageAppliedTheme = theme;
+    this.stageTransitionElapsed = STAGE_TRANSITION_DURATION;
+    this.stageTransitionActive = false;
+    this.applyCurrentStageTheme(true);
+  }
+
+  private syncStageToWave(): void {
+    this.beginStageChange(stageIdForWave(this.wave), true);
+  }
+
+  private beginStageChange(id: StageId, animate: boolean): void {
+    if (id === this.stageId && !this.stageTransitionActive) {
+      this.applyCurrentStageTheme();
+      return;
+    }
+    const next = getStage(id).visualTheme;
+    if (!animate || id === this.stageId) {
+      this.stageId = id;
+      this.stageFromTheme = next;
+      this.stageToTheme = next;
+      this.stageAppliedTheme = next;
+      this.stageTransitionElapsed = STAGE_TRANSITION_DURATION;
+      this.stageTransitionActive = false;
+      this.applyCurrentStageTheme(true);
+      return;
+    }
+    this.stageFromTheme = this.stageAppliedTheme;
+    this.stageToTheme = next;
+    this.stageId = id;
+    this.stageTransitionElapsed = 0;
+    this.stageTransitionActive = true;
+    this.applyCurrentStageTheme(true);
+  }
+
+  private advanceStageTransition(dt: number): void {
+    if (!this.stageTransitionActive) return;
+    this.stageTransitionElapsed = Math.min(STAGE_TRANSITION_DURATION, this.stageTransitionElapsed + dt);
+    if (this.stageTransitionElapsed >= STAGE_TRANSITION_DURATION) {
+      this.stageTransitionElapsed = STAGE_TRANSITION_DURATION;
+      this.stageTransitionActive = false;
+      this.stageFromTheme = this.stageToTheme;
+      this.stageAppliedTheme = this.stageToTheme;
+    }
+    this.applyCurrentStageTheme();
+  }
+
+  private applyCurrentStageTheme(redrawFloor = false): void {
+    const progress = this.stageTransitionActive
+      ? Math.min(1, this.stageTransitionElapsed / STAGE_TRANSITION_DURATION)
+      : 1;
+    const theme = this.stageTransitionActive
+      ? lerpStageTheme(this.stageFromTheme, this.stageToTheme, progress)
+      : this.stageToTheme;
+    this.stageAppliedTheme = theme;
+    applyEnvironmentTheme(this.env, {
+      ...theme,
+      id: this.stageToTheme.id,
+      floorPaint: this.stageToTheme.floorPaint,
+      floorLabel: this.stageToTheme.floorLabel,
+    }, { redrawFloor });
+    if (this.scene.background instanceof THREE.Color) this.scene.background.setHex(theme.background);
+    else this.scene.background = new THREE.Color(theme.background);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(theme.fog);
+      this.scene.fog.density = theme.fogDensity;
+    }
+    this.hemiLight.color.setHex(theme.hemiSky);
+    this.hemiLight.groundColor.setHex(theme.hemiGround);
+    this.hemiLight.intensity = theme.hemiIntensity;
+    this.keyLight.color.setHex(theme.keyColor);
+    this.keyLight.intensity = theme.keyIntensity;
+    this.rimLight.color.setHex(theme.rimLightColor);
+    this.rimLight.intensity = theme.rimLightIntensity;
   }
 
   private dashMaxCooldown(): number {
@@ -3294,6 +3443,8 @@ export class FridayGame {
       this.input.clearActions();
       return;
     }
+
+    this.advanceStageTransition(dt);
 
     if (this._state === 'title') {
       this.ambientTime += dt;
@@ -5067,6 +5218,7 @@ export class FridayGame {
       }
     }
 
+    this.applyCurrentStageTheme();
     updateEnvironment(this.env, this.mix(this.prevAmbientTime, this.ambientTime));
 
     this.syncSceneMeshes(realDt);
