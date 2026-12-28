@@ -21,6 +21,19 @@ import {
   type UpgradeSpec,
 } from './config';
 import {
+  INCIDENTS_AUTO_ENABLED,
+  INCIDENT_LABELS,
+  incidentQuotaReached,
+  incidentTimerFor,
+  isBossWave,
+  pickIncidentDelay,
+  pickIncidentSpawnPoint,
+  pickIncidentType,
+  shouldScheduleIncident,
+  type IncidentPhase,
+  type IncidentType,
+} from './incidents';
+import {
   buildBossRig,
   buildCoffeeGeometry,
   buildCompanionDroneGeometry,
@@ -98,6 +111,7 @@ export interface HudSnapshot {
   runXpEarned: number;
   runUnlocks: string[];
   nextWaveThreats: { text: string; fresh: boolean }[];
+  bonusUpgrade: boolean;
 }
 
 interface ThermalVent {
@@ -505,6 +519,18 @@ export class FridayGame {
   private bossLastBulletUid = 0;
   private vents: ThermalVent[] = [];
   private ventSpawnTimer = 8;
+  private incidentPhase: IncidentPhase = 'idle';
+  private incidentType: IncidentType | null = null;
+  private incidentTimer = 0;
+  private incidentDelay = 0;
+  private incidentWaveElapsed = 0;
+  private incidentSpawnX = 0;
+  private incidentSpawnZ = 0;
+  private incidentsAutoEnabled = INCIDENTS_AUTO_ENABLED;
+  private bonusUpgradeQueued = false;
+  private bonusUpgradePick = false;
+  private pendingElitePenalty = false;
+  private elitePenaltyAppliedThisWave = false;
   private pendingBombBlasts: PendingBombBlast[] = [];
   private pendingBanners: { title: string; sub: string; tone: 'lime' | 'coral' | 'cyan' }[] = [];
   private onBeforeUnload = () => { this.career.save(); };
@@ -826,6 +852,7 @@ export class FridayGame {
       runXpEarned: this.runXpEarned,
       runUnlocks: this.runUnlocks.slice(-6),
       nextWaveThreats: this.forecastWaveThreats(this.wave + 1),
+      bonusUpgrade: this.bonusUpgradePick,
     };
   }
 
@@ -1051,18 +1078,28 @@ export class FridayGame {
     if (!spec) return;
     this.applyUpgrade(spec.key);
     this.currentChoices = [];
-    this.wave++;
     this.hp = Math.min(this.maxHp, this.hp + 12);
     this.invuln = 1.2;
+    this.audio.sfx('ui');
+
+    if (this.bonusUpgradeQueued) {
+      this.bonusUpgradeQueued = false;
+      this.bonusUpgradePick = true;
+      this.openUpgradeSelection();
+      this.clearFocus();
+      return;
+    }
+
+    this.bonusUpgradePick = false;
+    this.wave++;
     this.prepareWave();
     this.stateTransition('playing');
     this.input.clearActions();
-    this.audio.sfx('ui');
     this.audio.setIntensity(Math.min(1, 0.18 + this.wave * 0.07), false);
     this.audio.sfx('wave');
-    const title = this.wave % 5 === 0 ? `БОСС · ВОЛНА ${this.wave}` : `ВОЛНА ${this.wave}`;
+    const title = isBossWave(this.wave) ? `БОСС · ВОЛНА ${this.wave}` : `ВОЛНА ${this.wave}`;
     const sub = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, this.wave - 1)] ?? 'Серверная ночь продолжается';
-    this.showBanner(title, sub, this.wave % 5 === 0 ? 'coral' : 'lime', 3.0);
+    this.showBanner(title, sub, isBossWave(this.wave) ? 'coral' : 'lime', 3.0);
     this.clearFocus();
     this.emit();
   }
@@ -1080,6 +1117,7 @@ export class FridayGame {
     this.clearActiveThreats();
     this.wave = Math.max(1, Math.floor(n));
     this.endless = n > VICTORY_WAVE;
+    this.resetIncidentRunState();
     this.prepareWave();
     this.waveSpawnDelay = 0.05;
     this.bossSpawned = false;
@@ -1118,6 +1156,116 @@ export class FridayGame {
     this.endless = false;
     if (this._state !== 'playing') this.startRun();
     this.triggerVictory();
+  }
+
+  debugIncidentSnapshot(): {
+    phase: IncidentPhase;
+    type: IncidentType | null;
+    label: string | null;
+    timer: number;
+    delay: number;
+    waveElapsed: number;
+    spawnX: number;
+    spawnZ: number;
+    spawnRadius: number;
+    wave: number;
+    autoEnabled: boolean;
+    bonusUpgradeQueued: boolean;
+    bonusUpgradePick: boolean;
+    pendingElitePenalty: boolean;
+    elitePenaltyAppliedThisWave: boolean;
+    championCount: number;
+    killsInWave: number;
+    waveQuota: number;
+    state: ScreenState;
+  } {
+    return {
+      phase: this.incidentPhase,
+      type: this.incidentType,
+      label: this.incidentType ? INCIDENT_LABELS[this.incidentType] : null,
+      timer: this.incidentTimer,
+      delay: this.incidentDelay,
+      waveElapsed: this.incidentWaveElapsed,
+      spawnX: this.incidentSpawnX,
+      spawnZ: this.incidentSpawnZ,
+      spawnRadius: Math.hypot(this.incidentSpawnX, this.incidentSpawnZ),
+      wave: this.wave,
+      autoEnabled: this.incidentsAutoEnabled,
+      bonusUpgradeQueued: this.bonusUpgradeQueued,
+      bonusUpgradePick: this.bonusUpgradePick,
+      pendingElitePenalty: this.pendingElitePenalty,
+      elitePenaltyAppliedThisWave: this.elitePenaltyAppliedThisWave,
+      championCount: this.countChampions(),
+      killsInWave: this.killsInWave,
+      waveQuota: this.waveQuota,
+      state: this._state,
+    };
+  }
+
+  debugSetIncidentsAutoEnabled(enabled: boolean): void {
+    this.incidentsAutoEnabled = enabled;
+  }
+
+  debugScheduleIncident(type?: IncidentType): void {
+    if (this._state !== 'playing') this.startRun();
+    this.scheduleIncident(type ?? pickIncidentType(this.rand));
+    this.emit();
+  }
+
+  debugTriggerIncident(type?: IncidentType): void {
+    if (this._state !== 'playing') this.startRun();
+    if (type || this.incidentPhase !== 'scheduled' || !this.incidentType) {
+      this.scheduleIncident(type ?? this.incidentType ?? pickIncidentType(this.rand));
+    }
+    this.activateIncident();
+    this.emit();
+  }
+
+  debugCompleteIncident(): void {
+    this.completeIncident();
+    this.emit();
+  }
+
+  debugFailIncident(): void {
+    if (this.incidentPhase === 'scheduled') this.activateIncident();
+    this.failIncident();
+    this.emit();
+  }
+
+  debugClearWave(): void {
+    if (this._state !== 'playing') this.startRun();
+    this.killsInWave = this.waveQuota;
+    this.onWaveCleared();
+  }
+
+  debugSetKillsInWave(kills: number): void {
+    this.killsInWave = Math.max(0, Math.floor(kills));
+    this.emit();
+  }
+
+  debugActivateVent(x: number, z: number, radius = 3): void {
+    for (const v of this.vents) {
+      if (!v.active) {
+        v.active = true;
+        v.x = x;
+        v.z = z;
+        v.radius = radius;
+        v.state = 1;
+        v.timer = 30;
+        v.duration = 30;
+        v.tickCd = 99;
+        return;
+      }
+    }
+  }
+
+  debugPickIncidentSpawn(): { x: number; z: number; radius: number } {
+    const point = pickIncidentSpawnPoint(this.rand, this.vents);
+    return { x: point.x, z: point.z, radius: Math.hypot(point.x, point.z) };
+  }
+
+  debugChampionCount(): number {
+    return this.countChampions();
   }
 
   // ───────────────────────── State helpers ─────────────────────────
@@ -1166,6 +1314,7 @@ export class FridayGame {
     }
     this.currentChoices = [];
     this.bannerTimer = 0;
+    this.resetIncidentRunState();
     // Death hides the player mesh — always restore it whenever the world is cleared/restarted
     this.playerRig.root.visible = true;
     this.playerRig.body.visible = true;
@@ -1220,6 +1369,8 @@ export class FridayGame {
       }
     }
     this.secondWindReady = (this.upgrades.secondwind ?? 0) > 0;
+    this.beginWaveIncident();
+    this.applyPendingElitePenalty();
   }
 
   private dashMaxCooldown(): number {
@@ -1280,6 +1431,7 @@ export class FridayGame {
     this.hp = Math.min(this.maxHp, this.hp + 14);
     this.awardXp(55 + this.wave * 12);
     for (const v of this.vents) v.active = false;
+    this.resolveIncidentOnWaveClear();
     this.saveRecords();
     this.hotfix = Math.min(100, this.hotfix + 25);
     this.shake = Math.max(this.shake, 0.45);
@@ -1301,6 +1453,7 @@ export class FridayGame {
 
   private triggerVictory(): void {
     if (this._state === 'victory') return;
+    this.resetIncidentRunState();
     this.clearActiveThreats();
     this.bossActive = false;
     this.bossRig.root.visible = false;
@@ -1325,6 +1478,7 @@ export class FridayGame {
     this.hp = 0;
     this.crashReason = CRASH_LINES[killer] ?? CRASH_LINES.nullbug;
     this.crashKiller = killer;
+    this.resetIncidentRunState();
     this.saveRecords();
     this.stateTransition('gameover');
     this.audio.stopMusic();
@@ -1424,7 +1578,7 @@ export class FridayGame {
 
   // ───────────────────────── Pools & spawning ─────────────────────────
 
-  private spawnEnemy(kind: number, x: number, z: number, isMini: boolean): Enemy | null {
+  private spawnEnemy(kind: number, x: number, z: number, isMini: boolean, forceChampion = false): Enemy | null {
     if (this.enemies.length >= MAX_ENEMIES) return null;
     const e = this.enemyPool.pop();
     if (!e) return null;
@@ -1445,7 +1599,7 @@ export class FridayGame {
     e.lx = 0;
     e.lz = 1;
     e.isMini = isMini;
-    e.champion = this._state === 'playing' && !isMini && kind !== K_BOMB && this.wave >= 4 && this.rand() < Math.min(0.24, 0.07 + (this.wave - 4) * 0.018);
+    e.champion = forceChampion || (this._state === 'playing' && !isMini && kind !== K_BOMB && this.wave >= 4 && this.rand() < Math.min(0.24, 0.07 + (this.wave - 4) * 0.018));
     e.scale = isMini ? 0.62 : kind === K_MERGE ? 1.08 : 1;
     if (e.champion) e.scale *= 1.28;
     e.maxHp = (baseHps[kind] ?? 30) * hpScale * (isMini ? 0.42 : 1) * (e.champion ? 2.45 : 1);
@@ -2198,6 +2352,8 @@ export class FridayGame {
     if (this._state !== 'playing') return;
     this.updateVents(dt);
     if (this._state !== 'playing') return;
+    this.updateIncidents(dt);
+    if (this._state !== 'playing') return;
     this.flushBombBlasts();
     if (this._state !== 'playing') return; // wave transition or death may occur mid-step
     if (this.bossActive) this.updateBoss(dt);
@@ -2591,6 +2747,120 @@ export class FridayGame {
         this.damagePlayer(b.playerDmg, 'bomb');
       }
     }
+  }
+
+  private countChampions(): number {
+    let n = 0;
+    for (const e of this.enemies) if (e.champion) n++;
+    return n;
+  }
+
+  private resetIncidentRunState(): void {
+    this.incidentPhase = 'idle';
+    this.incidentType = null;
+    this.incidentTimer = 0;
+    this.incidentDelay = 0;
+    this.incidentWaveElapsed = 0;
+    this.incidentSpawnX = 0;
+    this.incidentSpawnZ = 0;
+    this.incidentsAutoEnabled = INCIDENTS_AUTO_ENABLED;
+    this.bonusUpgradeQueued = false;
+    this.bonusUpgradePick = false;
+    this.pendingElitePenalty = false;
+    this.elitePenaltyAppliedThisWave = false;
+  }
+
+  private beginWaveIncident(): void {
+    this.incidentPhase = 'idle';
+    this.incidentType = null;
+    this.incidentTimer = 0;
+    this.incidentDelay = 0;
+    this.incidentWaveElapsed = 0;
+    this.incidentSpawnX = 0;
+    this.incidentSpawnZ = 0;
+    this.bonusUpgradePick = false;
+    this.elitePenaltyAppliedThisWave = false;
+    if (shouldScheduleIncident(this.wave)) {
+      this.scheduleIncident(pickIncidentType(this.rand));
+    }
+  }
+
+  private scheduleIncident(type: IncidentType): void {
+    this.incidentType = type;
+    this.incidentPhase = 'scheduled';
+    this.incidentDelay = pickIncidentDelay(this.rand);
+    this.incidentTimer = 0;
+    this.incidentSpawnX = 0;
+    this.incidentSpawnZ = 0;
+  }
+
+  private activateIncident(): void {
+    if (!this.incidentType) this.incidentType = pickIncidentType(this.rand);
+    const point = pickIncidentSpawnPoint(this.rand, this.vents);
+    this.incidentSpawnX = point.x;
+    this.incidentSpawnZ = point.z;
+    this.incidentPhase = 'active';
+    this.incidentTimer = incidentTimerFor(this.incidentType);
+  }
+
+  private completeIncident(): void {
+    if (this.incidentPhase !== 'active') return;
+    this.incidentPhase = 'completed';
+    this.incidentTimer = 0;
+    if (this.incidentType === 'service') this.bonusUpgradeQueued = true;
+  }
+
+  private failIncident(): void {
+    if (this.incidentPhase !== 'active') return;
+    this.incidentPhase = 'failed';
+    this.incidentTimer = 0;
+    this.pendingElitePenalty = true;
+  }
+
+  private resolveIncidentOnWaveClear(): void {
+    if (this.incidentPhase === 'active') this.failIncident();
+    else if (this.incidentPhase === 'scheduled') {
+      this.incidentPhase = 'idle';
+      this.incidentType = null;
+      this.incidentDelay = 0;
+      this.incidentTimer = 0;
+    }
+  }
+
+  private applyPendingElitePenalty(): void {
+    if (!this.pendingElitePenalty) return;
+    this.pendingElitePenalty = false;
+    this.elitePenaltyAppliedThisWave = true;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const a = this.rand() * Math.PI * 2;
+      const d = 12 + this.rand() * 4;
+      let x = this.px + Math.sin(a) * d;
+      let z = this.pz + Math.cos(a) * d;
+      const r = Math.hypot(x, z);
+      if (r > ARENA_RADIUS - 1.5) {
+        x = (x / r) * (ARENA_RADIUS - 1.5);
+        z = (z / r) * (ARENA_RADIUS - 1.5);
+      }
+      if (Math.hypot(x - this.px, z - this.pz) < 8) continue;
+      if (this.spawnEnemy(K_NULL, x, z, false, true)) return;
+    }
+    this.spawnEnemy(K_NULL, this.px + 12, this.pz, false, true);
+  }
+
+  private updateIncidents(dt: number): void {
+    if (this._state !== 'playing') return;
+    this.incidentWaveElapsed += dt;
+
+    if (this.incidentPhase === 'scheduled') {
+      const timeReady = this.incidentWaveElapsed >= this.incidentDelay;
+      const quotaReady = incidentQuotaReached(this.killsInWave, this.waveQuota);
+      if (this.incidentsAutoEnabled && (timeReady || quotaReady)) this.activateIncident();
+      return;
+    }
+
+    if (this.incidentPhase !== 'active') return;
+    this.incidentTimer = Math.max(0, this.incidentTimer - dt);
+    if (this.incidentTimer <= 0) this.failIncident();
   }
 
   private spawnThermalVent(x: number, z: number): void {

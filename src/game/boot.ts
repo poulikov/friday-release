@@ -31,6 +31,21 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     busy: () => current?.debugBusyScene(),
     gameOver: () => current?.debugForceGameOver(),
     victory: () => current?.debugForceVictory(),
+    incident: () => current?.debugIncidentSnapshot(),
+    setIncidentsAuto: (enabled: boolean) => current?.debugSetIncidentsAutoEnabled(enabled),
+    scheduleIncident: (type?: 'service' | 'pipeline' | 'deploy') => current?.debugScheduleIncident(type),
+    triggerIncident: (type?: 'service' | 'pipeline' | 'deploy') => current?.debugTriggerIncident(type),
+    completeIncident: () => current?.debugCompleteIncident(),
+    failIncident: () => current?.debugFailIncident(),
+    clearWave: () => current?.debugClearWave(),
+    setKillsInWave: (kills: number) => current?.debugSetKillsInWave(kills),
+    activateVent: (x: number, z: number, radius?: number) => current?.debugActivateVent(x, z, radius),
+    pickIncidentSpawn: () => current?.debugPickIncidentSpawn(),
+    championCount: () => current?.debugChampionCount(),
+    backToTitle: () => current?.backToTitle(),
+    startRun: () => current?.startRun(),
+    pickUpgrade: (index: number) => current?.pickUpgrade(index),
+    pause: () => current?.togglePause(),
     hotfix: () => {
       const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
       if (g) {
