@@ -76,6 +76,12 @@ import {
   type EvolutionId,
 } from './evolutions';
 import {
+  DEALS,
+  getDealById,
+  listRemainingDeals,
+  type DealId,
+} from './deals';
+import {
   buildBossRig,
   buildCanaryZoneDiscGeometry,
   buildCanaryZoneFlameGeometry,
@@ -192,6 +198,8 @@ export interface HudSnapshot {
   weaponEvolution: HudWeaponEvolution | null;
   upgradeHints: HudUpgradeHint[];
   unlockedEvolutions: WeaponId[];
+  tokenWallet: number;
+  takenDeals: DealId[];
 }
 
 interface ThermalVent {
@@ -611,6 +619,9 @@ export class FridayGame {
 
   private upgrades: Partial<Record<UpgradeKey, number>> = {};
   private unlockedEvolutions = new Set<EvolutionId>();
+  private takenDeals = new Set<DealId>();
+  private tokenWallet = 0;
+  private tokensSpent = 0;
   private currentChoices: UpgradeSpec[] = [];
   private crashReason = '';
   private crashKiller = '';
@@ -1021,6 +1032,8 @@ export class FridayGame {
       weaponEvolution: this.hudWeaponEvolution(),
       upgradeHints: this.hudUpgradeHints(),
       unlockedEvolutions: this.hudUnlockedEvolutionWeapons(),
+      tokenWallet: this.tokenWallet,
+      takenDeals: DEALS.filter((deal) => this.takenDeals.has(deal.id)).map((deal) => deal.id),
     };
   }
 
@@ -1227,6 +1240,7 @@ export class FridayGame {
     this.runTime = 0;
     this.upgrades = {};
     this.resetEvolutions();
+    this.resetDeals();
     this.invuln = 1.0;
     this.dashCooldown = 0;
     this.dashTimer = 0;
@@ -1628,6 +1642,32 @@ export class FridayGame {
     this.emit();
   }
 
+  debugSetTokenWallet(count: number): void {
+    this.tokenWallet = Math.max(0, Math.floor(count));
+    this.emit();
+  }
+
+  debugTakeDeal(id: DealId): void {
+    if (!getDealById(id)) return;
+    if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') this.startRun();
+    this.takenDeals.add(id);
+    this.emit();
+  }
+
+  debugDealSnapshot(): {
+    wallet: number;
+    spent: number;
+    takenDeals: DealId[];
+    availableDeals: DealId[];
+  } {
+    return {
+      wallet: this.tokenWallet,
+      spent: this.tokensSpent,
+      takenDeals: DEALS.filter((deal) => this.takenDeals.has(deal.id)).map((deal) => deal.id),
+      availableDeals: listRemainingDeals(this.takenDeals).map((deal) => deal.id),
+    };
+  }
+
   isWeaponEvolutionActive(weaponId: WeaponId): boolean {
     const evolution = getEvolutionForWeapon(weaponId);
     if (!evolution) return false;
@@ -1882,6 +1922,7 @@ export class FridayGame {
     this.bannerTimer = 0;
     this.resetIncidentRunState();
     this.resetEvolutions();
+    this.resetDeals();
     this.clearEvolutionRuntime();
     // Death hides the player mesh — always restore it whenever the world is cleared/restarted
     this.playerRig.root.visible = true;
@@ -1953,6 +1994,12 @@ export class FridayGame {
 
   private resetEvolutions(): void {
     this.unlockedEvolutions.clear();
+  }
+
+  private resetDeals(): void {
+    this.takenDeals.clear();
+    this.tokenWallet = 0;
+    this.tokensSpent = 0;
   }
 
   private tryUnlockEvolutionForUpgrade(key: UpgradeKey): EvolutionDefinition | null {
@@ -4541,6 +4588,7 @@ export class FridayGame {
           const val = Math.round(p.value * (1 + magnetLvl * 0.2) * DIFFICULTIES[this.difficulty].scoreMul);
           this.score += val;
           this.hotfix = Math.min(100, this.hotfix + 1.5);
+          this.tokenWallet += 1;
           this.audio.sfx('pickup');
         } else {
           this.hp = Math.min(this.maxHp, this.hp + 20);
