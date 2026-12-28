@@ -27,15 +27,16 @@ npm run build    # проверка типов + продакшен-сборка
 ```bash
 npm run check           # TypeScript
 npm run build           # продакшен-сборка в dist/
-npm run verify          # smoke-проверка в headless Chromium
-npm run verify-jitter   # регрессия дрожания камеры на паузе
+npm run verify            # smoke-проверка в headless Chromium
+npm run verify-jitter     # регрессия дрожания камеры на паузе
+npm run verify-incidents  # регрессия инцидентов: тайминг, награды, штраф, HUD
 ```
 
-Playwright по умолчанию запускается без окна, поэтому `verify` и `verify-jitter` работают в CI без `DISPLAY`. Для отладки с видимым браузером: `HEADED=1 npm run verify`.
+Playwright по умолчанию запускается без окна, поэтому `verify`, `verify-jitter` и `verify-incidents` работают в CI без `DISPLAY`. Для отладки с видимым браузером: `HEADED=1 npm run verify` (то же для остальных Playwright-проверок).
 
 ## CI и публикация
 
-На pull request в `main`, пуш в `main` и ручной запуск workflow GitHub Actions выполняет `npm ci`, `npm run check`, `npm run build`, ставит Chromium для Playwright и гоняет headless `npm run verify` и `npm run verify-jitter`. После успешной проверки пуша в `main` (или `workflow_dispatch` на `main`) тот же workflow публикует `dist/` в `gh-pages`, сохраняя `.nojekyll`.
+На pull request в `main`, пуш в `main` и ручной запуск workflow GitHub Actions выполняет `npm ci`, `npm run check`, `npm run build`, ставит Chromium для Playwright и гоняет headless `npm run verify`, `npm run verify-jitter` и `npm run verify-incidents`. После успешной проверки пуша в `main` (или `workflow_dispatch` на `main`) тот же workflow публикует `dist/` в `gh-pages`, сохраняя `.nojekyll`.
 
 ## Управление
 
