@@ -249,6 +249,8 @@ interface Enemy {
   lastBulletUid: number;
   blockCd: number;
   alive: boolean;
+  debugAnchorX: number | null;
+  debugAnchorZ: number | null;
 }
 
 interface Bullet {
@@ -916,6 +918,7 @@ export class FridayGame {
       kind: 0, x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, lx: 0, lz: 1, hp: 1, maxHp: 1, radius: 1, speed: 4, damage: 10,
       scale: 1, isMini: false, angle: 0, prevAngle: 0, state: 0, timer: 0, shootCd: 1, freezeTimer: 0,
       hitFlash: 0, touchCd: 0, orbCd: 0, dashStamp: 0, score: 10, seed: 0, champion: false, lastBulletUid: 0, blockCd: 0, alive: false,
+      debugAnchorX: null, debugAnchorZ: null,
     };
   }
 
@@ -1706,6 +1709,64 @@ export class FridayGame {
     e.hp = Math.max(1, hp);
   }
 
+  debugSetEnemyPos(index: number, x: number, z: number): void {
+    const e = this.enemies[index];
+    if (!e) return;
+    e.x = x;
+    e.z = z;
+    e.prevX = x;
+    e.prevZ = z;
+    e.vx = 0;
+    e.vz = 0;
+    e.debugAnchorX = x;
+    e.debugAnchorZ = z;
+  }
+
+  debugClearEnemyAnchors(): void {
+    for (const enemy of this.enemies) {
+      enemy.debugAnchorX = null;
+      enemy.debugAnchorZ = null;
+    }
+  }
+
+  debugHoldWaveSpawns(): void {
+    this.spawnedCount = this.waveQuota;
+    this.waveSpawnDelay = 999;
+    this.spawnTimer = 999;
+    for (const portal of this.portals) portal.active = false;
+  }
+
+  debugStunEnemies(duration = 30): void {
+    const hold = Math.max(0, duration);
+    for (const enemy of this.enemies) {
+      enemy.freezeTimer = Math.max(enemy.freezeTimer, hold);
+      enemy.vx = 0;
+      enemy.vz = 0;
+    }
+  }
+
+  debugOpenUpgradeSelection(keys?: UpgradeKey[]): void {
+    if (this._state === 'title' || this._state === 'gameover' || this._state === 'victory') this.startRun();
+    if (keys && keys.length > 0) {
+      const choices: UpgradeSpec[] = [];
+      for (const key of keys) {
+        const spec = UPGRADES.find((upgrade) => upgrade.key === key);
+        if (spec && !choices.includes(spec)) choices.push(spec);
+      }
+      for (const spec of UPGRADES) {
+        if (choices.length >= 3) break;
+        if (!choices.includes(spec)) choices.push(spec);
+      }
+      this.currentChoices = choices.slice(0, 3);
+      this.stateTransition('upgrade');
+      this.audio.stopMusic();
+      this.input.reset();
+      this.emit();
+      return;
+    }
+    this.openUpgradeSelection();
+  }
+
   debugCombatSnapshot(): {
     state: ScreenState;
     hp: number;
@@ -1717,6 +1778,8 @@ export class FridayGame {
     bullets: { x: number; z: number; vx: number; vz: number; style: number; pierce: number; isBranch: boolean; canBranch: boolean; volleyId: number; fromDrone: boolean }[];
     enemies: { kind: number; x: number; z: number; hp: number; freezeTimer: number; radius: number }[];
     burningZones: { x: number; z: number; radius: number; life: number; tickCd: number }[];
+    ducks: { x: number; z: number }[];
+    drones: { x: number; z: number }[];
     duckBlastCd: number[];
     pipelineHp: number;
   } {
@@ -1755,6 +1818,16 @@ export class FridayGame {
         life: z.life,
         tickCd: z.tickCd,
       })),
+      ducks: Array.from({ length: this.upgrades.ducks ?? 0 }, (_, i) => {
+        const ducks = this.upgrades.ducks ?? 0;
+        const a = this.ambientTime * 3.6 + (i / ducks) * Math.PI * 2;
+        return { x: this.px + Math.sin(a) * 3.3, z: this.pz + Math.cos(a) * 3.3 };
+      }),
+      drones: Array.from({ length: this.upgrades.drones ?? 0 }, (_, i) => {
+        const drones = this.upgrades.drones ?? 0;
+        const a = -this.ambientTime * 2.4 + (i / drones) * Math.PI * 2;
+        return { x: this.px + Math.sin(a) * 2.5, z: this.pz + Math.cos(a) * 2.5 };
+      }),
       duckBlastCd: this.duckBlastCd.slice(),
       pipelineHp: this.pipelineHp,
     };
@@ -2146,6 +2219,8 @@ export class FridayGame {
     e.blockCd = 0;
     e.lastBulletUid = 0;
     e.dashStamp = 0;
+    e.debugAnchorX = null;
+    e.debugAnchorZ = null;
     e.score = Math.round((scores[kind] ?? 20) * (isMini ? 0.4 : 1) * (e.champion ? 3 : 1));
     e.seed = this.rand() * 100;
     e.alive = true;
@@ -2157,6 +2232,8 @@ export class FridayGame {
     const e = this.enemies[i];
     if (!e || !e.alive) return;
     e.alive = false;
+    e.debugAnchorX = null;
+    e.debugAnchorZ = null;
     const last = this.enemies.pop()!;
     if (i < this.enemies.length) this.enemies[i] = last;
     this.enemyPool.push(e);
@@ -4249,6 +4326,12 @@ export class FridayGame {
       if (er > ARENA_RADIUS + 0.5) {
         e.x = (e.x / er) * (ARENA_RADIUS + 0.5);
         e.z = (e.z / er) * (ARENA_RADIUS + 0.5);
+      }
+      if (e.debugAnchorX != null && e.debugAnchorZ != null) {
+        e.x = e.debugAnchorX;
+        e.z = e.debugAnchorZ;
+        e.vx = 0;
+        e.vz = 0;
       }
 
       // Touch damage

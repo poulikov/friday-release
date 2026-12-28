@@ -65,6 +65,11 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     unlockAllWeapons: () => current?.debugUnlockAllWeapons(),
     spawnEnemyAt: (kind: number, x: number, z: number) => current?.debugSpawnEnemyAt(kind, x, z),
     setEnemyHp: (index: number, hp: number) => current?.debugSetEnemyHp(index, hp),
+    setEnemyPos: (index: number, x: number, z: number) => current?.debugSetEnemyPos(index, x, z),
+    clearEnemyAnchors: () => current?.debugClearEnemyAnchors(),
+    holdWaveSpawns: () => current?.debugHoldWaveSpawns(),
+    stunEnemies: (duration?: number) => current?.debugStunEnemies(duration),
+    openUpgradeSelection: (keys?: UpgradeKey[]) => current?.debugOpenUpgradeSelection(keys),
     combat: () => current?.debugCombatSnapshot(),
     hotfix: () => {
       const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
