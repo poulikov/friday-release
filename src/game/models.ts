@@ -634,6 +634,27 @@ export function updateEnvironment(env: EnvironmentRig, t: number): void {
   env.beaconMat.emissiveIntensity = 1.2 + Math.sin(t * 4) * 0.5;
 }
 
+/** Ground ring used by canary burning zones — unit radius, laid on XZ. */
+export function buildCanaryZoneRingGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.RingGeometry(0.78, 1, 40);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+/** Soft fill disc for canary burning zones — unit radius, laid on XZ. */
+export function buildCanaryZoneDiscGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.CircleGeometry(1, 32);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+/** Short lime flame column for canary burning zones. */
+export function buildCanaryZoneFlameGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(0.42, 0.92, 1, 10, 1, true);
+  geo.translate(0, 0.5, 0);
+  return geo;
+}
+
 export function makeBlobShadowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;

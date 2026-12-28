@@ -1,6 +1,6 @@
 /**
- * Shared evolution registry for «Стек релиза» (#24 / #36).
- * Combat effects, HUD hints, banners, and audio land in later issues.
+ * Shared evolution registry for «Стек релиза» (#24 / #36 / #37).
+ * HUD hints, banners, and audio land in later issues.
  */
 
 import { type WeaponId } from './career';
@@ -116,3 +116,26 @@ export function isEvolutionActive(
   const evolution = EVOLUTION_BY_ID.get(evolutionId);
   return !!evolution && unlocked.has(evolutionId) && evolution.weaponId === equippedWeapon;
 }
+
+/** «Статический анализатор»: guaranteed freeze, same duration as «Карантин на проде». */
+export const STATIC_ANALYZER_FREEZE_DURATION = 2.0;
+
+/** «Канареечный деплой»: one burning zone per plasma volley. */
+export const CANARY_ZONE_RADIUS = 3;
+export const CANARY_ZONE_LIFETIME = 3;
+export const CANARY_ZONE_TICK = 0.5;
+export const CANARY_ZONE_DAMAGE = 16;
+export const CANARY_ZONE_MAX = 8;
+export const CANARY_VOLLEY_POOL = 16;
+
+/** «Rubber Duck Debugging»: contact blast around an orbital duck. */
+export const DUCK_BLAST_RADIUS = 3;
+export const DUCK_BLAST_COOLDOWN = 0.55;
+
+/** «Распределённая трассировка»: rail beams branch through companion drones. */
+export const RAIL_BRANCH_COUNT = 2;
+export const RAIL_BRANCH_RANGE = 1.9;
+export const RAIL_BRANCH_TARGET_RANGE = 22;
+
+/** «Автодополнение»: circular macro volley, at least as many shots as the max fan. */
+export const AUTOCOMPLETE_SHOT_COUNT = 8;

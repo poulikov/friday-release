@@ -52,7 +52,20 @@ import {
   type IncidentType,
 } from './incidents';
 import {
+  AUTOCOMPLETE_SHOT_COUNT,
+  CANARY_VOLLEY_POOL,
+  CANARY_ZONE_DAMAGE,
+  CANARY_ZONE_LIFETIME,
+  CANARY_ZONE_MAX,
+  CANARY_ZONE_RADIUS,
+  CANARY_ZONE_TICK,
+  DUCK_BLAST_COOLDOWN,
+  DUCK_BLAST_RADIUS,
   EVOLUTIONS,
+  RAIL_BRANCH_COUNT,
+  RAIL_BRANCH_RANGE,
+  RAIL_BRANCH_TARGET_RANGE,
+  STATIC_ANALYZER_FREEZE_DURATION,
   getEvolutionById,
   getEvolutionForUpgrade,
   getEvolutionForWeapon,
@@ -63,6 +76,9 @@ import {
 } from './evolutions';
 import {
   buildBossRig,
+  buildCanaryZoneDiscGeometry,
+  buildCanaryZoneFlameGeometry,
+  buildCanaryZoneRingGeometry,
   buildCoffeeGeometry,
   buildCompanionDroneGeometry,
   buildDeployArtifactGeometry,
@@ -229,6 +245,33 @@ interface Bullet {
   splash: number;
   ignoreShield: boolean;
   style: number;
+  volleyId: number;
+  volleyIndex: number;
+  canBranch: boolean;
+  branchedMask: number;
+  isBranch: boolean;
+  alive: boolean;
+}
+
+interface BurningZone {
+  active: boolean;
+  x: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickCd: number;
+  spawnSeq: number;
+}
+
+interface PlasmaVolley {
+  id: number;
+  remaining: number;
+  placed: boolean;
+  firstUid: number;
+  firstEndX: number;
+  firstEndZ: number;
+  firstEnded: boolean;
   alive: boolean;
 }
 
@@ -409,6 +452,11 @@ export class FridayGame {
   private bossRig: BossRig;
   private duckMeshes: THREE.Mesh[] = [];
   private droneMeshes: THREE.Mesh[] = [];
+  private duckMat: THREE.MeshStandardMaterial | null = null;
+  private droneMat: THREE.MeshStandardMaterial | null = null;
+  private canaryRingMesh: THREE.InstancedMesh;
+  private canaryDiscMesh: THREE.InstancedMesh;
+  private canaryFlameMesh: THREE.InstancedMesh;
   private enemyMeshes: THREE.InstancedMesh[] = [];
   private bulletMesh: THREE.InstancedMesh;
   private beamMesh: THREE.InstancedMesh;
@@ -600,6 +648,11 @@ export class FridayGame {
   };
   private pendingBombBlasts: PendingBombBlast[] = [];
   private pendingBanners: { title: string; sub: string; tone: 'lime' | 'coral' | 'cyan' }[] = [];
+  private burningZones: BurningZone[] = [];
+  private plasmaVolleys: PlasmaVolley[] = [];
+  private nextVolleyId = 1;
+  private nextZoneSeq = 1;
+  private duckBlastCd = [0, 0, 0, 0];
   private onBeforeUnload = () => { this.career.save(); };
 
   constructor(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement | null) {
@@ -693,6 +746,21 @@ export class FridayGame {
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
       12,
     );
+    this.canaryRingMesh = this.makeInstanced(
+      buildCanaryZoneRingGeometry(),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+      CANARY_ZONE_MAX,
+    );
+    this.canaryDiscMesh = this.makeInstanced(
+      buildCanaryZoneDiscGeometry(),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+      CANARY_ZONE_MAX,
+    );
+    this.canaryFlameMesh = this.makeInstanced(
+      buildCanaryZoneFlameGeometry(),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.34, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+      CANARY_ZONE_MAX,
+    );
     this.enemyBulletMesh = this.makeInstanced(buildEnemyBulletGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true }), MAX_ENEMY_BULLETS);
     this.shardMesh = this.makeInstanced(buildShardGeometry(), new THREE.MeshBasicMaterial({ color: 0xc6ff3e }), MAX_PICKUPS);
     this.coffeeMesh = this.makeInstanced(
@@ -750,17 +818,17 @@ export class FridayGame {
 
     // Ducks & drones meshes (prebuilt, toggled by level)
     const duckGeo = buildDuckGeometry();
-    const duckMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05, emissive: 0x3a2600, emissiveIntensity: 0.4 });
+    this.duckMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05, emissive: 0x3a2600, emissiveIntensity: 0.4 });
     for (let i = 0; i < 4; i++) {
-      const m = new THREE.Mesh(duckGeo, duckMat);
+      const m = new THREE.Mesh(duckGeo, this.duckMat);
       m.visible = false;
       this.scene.add(m);
       this.duckMeshes.push(m);
     }
     const droneGeo = buildCompanionDroneGeometry();
-    const droneMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35, emissive: 0x0a3f3c, emissiveIntensity: 0.7 });
+    this.droneMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.35, emissive: 0x0a3f3c, emissiveIntensity: 0.7 });
     for (let i = 0; i < 3; i++) {
-      const m = new THREE.Mesh(droneGeo, droneMat);
+      const m = new THREE.Mesh(droneGeo, this.droneMat);
       m.visible = false;
       this.scene.add(m);
       this.droneMeshes.push(m);
@@ -768,7 +836,9 @@ export class FridayGame {
 
     // Preallocate pools
     for (let i = 0; i < MAX_ENEMIES; i++) this.enemyPool.push(this.blankEnemy());
-    for (let i = 0; i < MAX_BULLETS; i++) this.bulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, radius: 0.45, isRocket: false, fromDrone: false, spin: 0, uid: 0, pierce: 0, splash: 0, ignoreShield: false, style: 0, alive: false });
+    for (let i = 0; i < MAX_BULLETS; i++) this.bulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, radius: 0.45, isRocket: false, fromDrone: false, spin: 0, uid: 0, pierce: 0, splash: 0, ignoreShield: false, style: 0, volleyId: 0, volleyIndex: 0, canBranch: false, branchedMask: 0, isBranch: false, alive: false });
+    for (let i = 0; i < CANARY_ZONE_MAX; i++) this.burningZones.push({ active: false, x: 0, z: 0, radius: CANARY_ZONE_RADIUS, life: 0, maxLife: CANARY_ZONE_LIFETIME, tickCd: 0, spawnSeq: 0 });
+    for (let i = 0; i < CANARY_VOLLEY_POOL; i++) this.plasmaVolleys.push({ id: 0, remaining: 0, placed: false, firstUid: 0, firstEndX: 0, firstEndZ: 0, firstEnded: false, alive: false });
     for (let i = 0; i < MAX_ENEMY_BULLETS; i++) this.eBulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, alive: false });
     for (let i = 0; i < MAX_PICKUPS; i++) this.pickupPool.push({ kind: 0, x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, value: 0, alive: false });
     for (let i = 0; i < MAX_PARTICLES; i++) this.particlePool.push({ x: 0, y: 0, z: 0, prevX: 0, prevY: 0, prevZ: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size: 1, r: 1, g: 1, b: 1, alive: false });
@@ -1536,6 +1606,87 @@ export class FridayGame {
     this.fireCd = locked ? 999 : 0;
   }
 
+  debugUnlockAllWeapons(): void {
+    const ids: WeaponId[] = ['macro', 'laser', 'plasma', 'void', 'rail'];
+    for (const id of ids) {
+      if (!this.career.data.unlockedWeapons.includes(id)) this.career.data.unlockedWeapons.push(id);
+    }
+    this.career.save();
+    this.emit();
+  }
+
+  debugSpawnEnemyAt(kind: number, x: number, z: number): { x: number; z: number; hp: number; kind: number } | null {
+    if (this._state !== 'playing') this.startRun();
+    const e = this.spawnEnemy(kind, x, z, false);
+    if (!e) return null;
+    e.champion = false;
+    e.scale = kind === K_MERGE ? 1.08 : 1;
+    e.radius = ([1.0, 0.95, 1.45, 1.0, 1.45, 1.05, 1.2][kind] ?? 1);
+    this.emit();
+    return { x: e.x, z: e.z, hp: e.hp, kind: e.kind };
+  }
+
+  debugSetEnemyHp(index: number, hp: number): void {
+    const e = this.enemies[index];
+    if (!e) return;
+    e.maxHp = Math.max(e.maxHp, hp);
+    e.hp = Math.max(1, hp);
+  }
+
+  debugCombatSnapshot(): {
+    state: ScreenState;
+    hp: number;
+    px: number;
+    pz: number;
+    equippedWeapon: WeaponId;
+    activeEvolution: EvolutionId | null;
+    bulletCount: number;
+    bullets: { x: number; z: number; vx: number; vz: number; style: number; pierce: number; isBranch: boolean; canBranch: boolean; volleyId: number; fromDrone: boolean }[];
+    enemies: { kind: number; x: number; z: number; hp: number; freezeTimer: number; radius: number }[];
+    burningZones: { x: number; z: number; radius: number; life: number; tickCd: number }[];
+    duckBlastCd: number[];
+    pipelineHp: number;
+  } {
+    return {
+      state: this._state,
+      hp: this.hp,
+      px: this.px,
+      pz: this.pz,
+      equippedWeapon: this.career.data.equippedWeapon,
+      activeEvolution: this.debugEvolutionSnapshot().active,
+      bulletCount: this.bullets.length,
+      bullets: this.bullets.map((b) => ({
+        x: b.x,
+        z: b.z,
+        vx: b.vx,
+        vz: b.vz,
+        style: b.style,
+        pierce: b.pierce,
+        isBranch: b.isBranch,
+        canBranch: b.canBranch,
+        volleyId: b.volleyId,
+        fromDrone: b.fromDrone,
+      })),
+      enemies: this.enemies.map((e) => ({
+        kind: e.kind,
+        x: e.x,
+        z: e.z,
+        hp: e.hp,
+        freezeTimer: e.freezeTimer,
+        radius: e.radius,
+      })),
+      burningZones: this.burningZones.filter((z) => z.active).map((z) => ({
+        x: z.x,
+        z: z.z,
+        radius: z.radius,
+        life: z.life,
+        tickCd: z.tickCd,
+      })),
+      duckBlastCd: this.duckBlastCd.slice(),
+      pipelineHp: this.pipelineHp,
+    };
+  }
+
   // ───────────────────────── State helpers ─────────────────────────
 
   private stateTransition(next: ScreenState): void {
@@ -1561,6 +1712,7 @@ export class FridayGame {
   }
 
   private clearActiveThreats(): void {
+    this.clearEvolutionRuntime();
     while (this.enemies.length) this.releaseEnemyAt(this.enemies.length - 1);
     while (this.bullets.length) this.releaseBulletAt(this.bullets.length - 1);
     while (this.eBullets.length) this.releaseEnemyBulletAt(this.eBullets.length - 1);
@@ -1584,6 +1736,7 @@ export class FridayGame {
     this.bannerTimer = 0;
     this.resetIncidentRunState();
     this.resetEvolutions();
+    this.clearEvolutionRuntime();
     // Death hides the player mesh — always restore it whenever the world is cleared/restarted
     this.playerRig.root.visible = true;
     this.playerRig.body.visible = true;
@@ -1638,6 +1791,7 @@ export class FridayGame {
       }
     }
     this.secondWindReady = (this.upgrades.secondwind ?? 0) > 0;
+    this.clearEvolutionRuntime();
     this.beginWaveIncident();
     this.applyPendingElitePenalty();
   }
@@ -1701,6 +1855,7 @@ export class FridayGame {
 
   private onWaveCleared(): void {
     if (this._state !== 'playing') return;
+    this.clearEvolutionRuntime();
     // Pop all remaining minions into confetti & shards — celebration payoff
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -1737,6 +1892,7 @@ export class FridayGame {
   private triggerVictory(): void {
     if (this._state === 'victory') return;
     this.resetIncidentRunState();
+    this.clearEvolutionRuntime();
     this.clearActiveThreats();
     this.bossActive = false;
     this.bossRig.root.visible = false;
@@ -1762,6 +1918,7 @@ export class FridayGame {
     this.crashReason = CRASH_LINES[killer] ?? CRASH_LINES.nullbug;
     this.crashKiller = killer;
     this.resetIncidentRunState();
+    this.clearEvolutionRuntime();
     this.saveRecords();
     this.stateTransition('gameover');
     this.audio.stopMusic();
@@ -2051,10 +2208,10 @@ export class FridayGame {
     }
   }
 
-  private spawnBullet(x: number, z: number, angle: number, speed: number, damage: number, isRocket: boolean, fromDrone: boolean, style = 0, pierce = 0, splash = 0, ignoreShield = false, lifeOverride = 0): void {
-    if (this.bullets.length >= MAX_BULLETS) return;
+  private spawnBullet(x: number, z: number, angle: number, speed: number, damage: number, isRocket: boolean, fromDrone: boolean, style = 0, pierce = 0, splash = 0, ignoreShield = false, lifeOverride = 0): Bullet | null {
+    if (this.bullets.length >= MAX_BULLETS) return null;
     const b = this.bulletPool.pop();
-    if (!b) return;
+    if (!b) return null;
     b.x = x;
     b.z = z;
     b.prevX = x;
@@ -2072,13 +2229,20 @@ export class FridayGame {
     b.isRocket = isRocket;
     b.fromDrone = fromDrone;
     b.spin = this.rand() * 6;
+    b.volleyId = 0;
+    b.volleyIndex = 0;
+    b.canBranch = false;
+    b.branchedMask = 0;
+    b.isBranch = false;
     b.alive = true;
     this.bullets.push(b);
+    return b;
   }
 
   private releaseBulletAt(i: number): void {
     const b = this.bullets[i];
     if (!b || !b.alive) return;
+    this.onPlasmaBulletEnded(b);
     b.alive = false;
     const last = this.bullets.pop()!;
     if (i < this.bullets.length) this.bullets[i] = last;
@@ -2284,7 +2448,7 @@ export class FridayGame {
     this.emit();
   }
 
-  private damageEnemyAt(i: number, amount: number, knockback: number, freezeAllowed = true, srcX?: number, srcZ?: number, ignoreShield = false): void {
+  private damageEnemyAt(i: number, amount: number, knockback: number, freezeAllowed = true, srcX?: number, srcZ?: number, ignoreShield = false, forceFreeze = false): void {
     const e = this.enemies[i];
     if (!e || !e.alive) return;
     if (e.kind === K_SHIELD && !ignoreShield && e.freezeTimer <= 0) {
@@ -2309,11 +2473,17 @@ export class FridayGame {
     e.vx += Math.sin(angle) * knockback;
     e.vz += Math.cos(angle) * knockback;
     if (freezeAllowed && e.kind !== K_MERGE) {
-      const freezeLvl = this.upgrades.freeze ?? 0;
-      if (freezeLvl > 0 && this.rand() < 0.14 * freezeLvl) {
-        e.freezeTimer = Math.max(e.freezeTimer, 2.0);
+      if (forceFreeze) {
+        e.freezeTimer = Math.max(e.freezeTimer, STATIC_ANALYZER_FREEZE_DURATION);
         this.audio.sfx('freeze');
         this.spawnBurst(e.x, 1.2, e.z, 5, 0x8ef4ff, 6);
+      } else {
+        const freezeLvl = this.upgrades.freeze ?? 0;
+        if (freezeLvl > 0 && this.rand() < 0.14 * freezeLvl) {
+          e.freezeTimer = Math.max(e.freezeTimer, 2.0);
+          this.audio.sfx('freeze');
+          this.spawnBurst(e.x, 1.2, e.z, 5, 0x8ef4ff, 6);
+        }
       }
     }
     if (e.hp <= 0) this.killEnemyAt(i);
@@ -2644,6 +2814,8 @@ export class FridayGame {
     if (this._state !== 'playing') return;
     this.updateBullets(dt);
     if (this._state !== 'playing') return;
+    this.updateBurningZones(dt);
+    if (this._state !== 'playing') return;
     this.updateEnemies(dt);
     if (this._state !== 'playing') return;
     this.updateVents(dt);
@@ -2780,9 +2952,18 @@ export class FridayGame {
         const spacing = 0.62;
         const perpX = Math.cos(targetAngle);
         const perpZ = -Math.sin(targetAngle);
+        const tracing = w.id === 'rail' && this.isWeaponEvolutionActive('rail');
         for (let i = 0; i < lanes; i++) {
           const off = (i - (lanes - 1) / 2) * spacing;
-          this.spawnBullet(muzzleX + perpX * off, muzzleZ + perpZ * off, targetAngle, bSpeed, dmg, false, false, w.style, w.pierce, 0, true, w.life);
+          const beam = this.spawnBullet(muzzleX + perpX * off, muzzleZ + perpZ * off, targetAngle, bSpeed, dmg, false, false, w.style, w.pierce, 0, true, w.life);
+          if (beam && tracing) beam.canBranch = true;
+        }
+      } else if (w.id === 'macro' && this.isWeaponEvolutionActive('macro')) {
+        const fanCount = Math.min(5, 1 + multLvl);
+        const count = Math.max(AUTOCOMPLETE_SHOT_COUNT, fanCount);
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2;
+          this.spawnBullet(this.px + Math.sin(a) * 1.35, this.pz + Math.cos(a) * 1.35, a, bSpeed, dmg, false, false, w.style, w.pierce, w.splash, w.ignoreShield, w.life);
         }
       } else {
         const count = w.id === 'plasma'
@@ -2790,10 +2971,14 @@ export class FridayGame {
           : w.id === 'void'
             ? Math.min(3, 1 + Math.floor(multLvl / 2))
             : Math.min(5, 1 + multLvl);
+        const canary = w.id === 'plasma' && this.isWeaponEvolutionActive('plasma');
+        const volley = canary ? this.beginPlasmaVolley() : null;
         for (let i = 0; i < count; i++) {
           const a = targetAngle + (i - (count - 1) / 2) * w.spread;
-          this.spawnBullet(muzzleX, muzzleZ, a, bSpeed, dmg, false, false, w.style, w.pierce, w.splash, w.ignoreShield, w.life);
+          const shot = this.spawnBullet(muzzleX, muzzleZ, a, bSpeed, dmg, false, false, w.style, w.pierce, w.splash, w.ignoreShield, w.life);
+          if (shot && volley) this.attachPlasmaVolleyBullet(volley, shot, i);
         }
+        if (volley && volley.remaining <= 0) this.finishPlasmaVolley(volley);
       }
 
       const rocketLvl = this.upgrades.rockets ?? 0;
@@ -2806,19 +2991,29 @@ export class FridayGame {
 
     // Orbiting ducks damage & knockback
     const ducks = this.upgrades.ducks ?? 0;
+    for (let d = 0; d < this.duckBlastCd.length; d++) {
+      this.duckBlastCd[d] = Math.max(0, this.duckBlastCd[d] - dt);
+    }
     if (ducks > 0) {
+      const duckBlast = this.isWeaponEvolutionActive('void');
+      const duckDmg = 24 + ducks * 7;
       for (let d = 0; d < ducks; d++) {
         const a = this.ambientTime * 3.6 + (d / ducks) * Math.PI * 2;
         const dxp = this.px + Math.sin(a) * 3.3;
         const dzp = this.pz + Math.cos(a) * 3.3;
+        let touched = false;
         for (let i = this.enemies.length - 1; i >= 0; i--) {
           const e = this.enemies[i];
           if (e.orbCd <= 0 && Math.hypot(e.x - dxp, e.z - dzp) < e.radius + 1.15) {
             e.orbCd = 0.42;
-            this.damageEnemyAt(i, 24 + ducks * 7, 16);
+            this.damageEnemyAt(i, duckDmg, 16);
+            touched = true;
           }
         }
-
+        if (duckBlast && touched && this.duckBlastCd[d] <= 0) {
+          this.duckBlastCd[d] = DUCK_BLAST_COOLDOWN;
+          this.explodeDuckBlast(dxp, dzp, duckDmg);
+        }
       }
     }
     this.duckBossCd -= dt;
@@ -2933,6 +3128,7 @@ export class FridayGame {
       b.x += b.vx * dt;
       b.z += b.vz * dt;
       b.life -= dt;
+      this.tryBranchRailBeam(b);
       if (b.life <= 0 || Math.hypot(b.x, b.z) > ARENA_RADIUS + 1.5) {
         this.removeBullet(b, i);
         continue;
@@ -2943,6 +3139,7 @@ export class FridayGame {
         const bd = Math.hypot(b.x - this.bossX, b.z - this.bossZ);
         if (bd < 2.5 + b.radius) {
           this.bossLastBulletUid = b.uid;
+          this.noteCanaryHit(b, b.x, b.z);
           if (b.isRocket) {
             this.explodeRocket(b);
             consumed = true;
@@ -2968,6 +3165,7 @@ export class FridayGame {
           const rr = e.radius + b.radius;
           if (dx * dx + dz * dz < rr * rr) {
             e.lastBulletUid = b.uid;
+            this.noteCanaryHit(b, b.x, b.z);
             if (b.isRocket) {
               this.explodeRocket(b);
               consumed = true;
@@ -2975,7 +3173,8 @@ export class FridayGame {
               this.explodeSplash(b);
               consumed = true;
             } else {
-              this.damageEnemyAt(j, b.damage, 4.5, true, b.x - b.vx * 0.06, b.z - b.vz * 0.06, b.ignoreShield);
+              const forceFreeze = b.style === 1 && !b.fromDrone && this.isWeaponEvolutionActive('laser');
+              this.damageEnemyAt(j, b.damage, 4.5, true, b.x - b.vx * 0.06, b.z - b.vz * 0.06, b.ignoreShield, forceFreeze);
               if (!b.fromDrone) this.audio.sfx('hit');
               if (b.pierce > 0) b.pierce--;
               else consumed = true;
@@ -2991,6 +3190,7 @@ export class FridayGame {
         if (dx * dx + dz * dz < rr * rr) {
           this.pipelineHitUids.add(b.uid);
           this.pipelineLastBulletUid = b.uid;
+          this.noteCanaryHit(b, b.x, b.z);
           if (b.isRocket) {
             this.explodeRocket(b);
             consumed = true;
@@ -3006,6 +3206,221 @@ export class FridayGame {
         }
       }
       if (consumed) this.removeBullet(b, i);
+    }
+  }
+
+  private clearEvolutionRuntime(): void {
+    for (const zone of this.burningZones) {
+      zone.active = false;
+      zone.life = 0;
+      zone.tickCd = 0;
+    }
+    for (const volley of this.plasmaVolleys) {
+      volley.alive = false;
+      volley.remaining = 0;
+      volley.placed = false;
+    }
+    for (let i = 0; i < this.duckBlastCd.length; i++) this.duckBlastCd[i] = 0;
+    this.canaryRingMesh.count = 0;
+    this.canaryDiscMesh.count = 0;
+    this.canaryFlameMesh.count = 0;
+  }
+
+  private beginPlasmaVolley(): PlasmaVolley | null {
+    let slot: PlasmaVolley | null = null;
+    for (const volley of this.plasmaVolleys) {
+      if (!volley.alive) {
+        slot = volley;
+        break;
+      }
+    }
+    if (!slot) slot = this.plasmaVolleys[0] ?? null;
+    if (!slot) return null;
+    slot.id = this.nextVolleyId++;
+    slot.remaining = 0;
+    slot.placed = false;
+    slot.firstUid = 0;
+    slot.firstEndX = 0;
+    slot.firstEndZ = 0;
+    slot.firstEnded = false;
+    slot.alive = true;
+    return slot;
+  }
+
+  private attachPlasmaVolleyBullet(volley: PlasmaVolley, bullet: Bullet, index: number): void {
+    bullet.volleyId = volley.id;
+    bullet.volleyIndex = index;
+    volley.remaining++;
+    if (volley.firstUid === 0) volley.firstUid = bullet.uid;
+  }
+
+  private findPlasmaVolley(id: number): PlasmaVolley | null {
+    if (id <= 0) return null;
+    for (const volley of this.plasmaVolleys) {
+      if (volley.alive && volley.id === id) return volley;
+    }
+    return null;
+  }
+
+  private noteCanaryHit(b: Bullet, x: number, z: number): void {
+    const volley = this.findPlasmaVolley(b.volleyId);
+    if (!volley || volley.placed) return;
+    volley.placed = true;
+    this.spawnBurningZone(x, z);
+  }
+
+  private onPlasmaBulletEnded(b: Bullet): void {
+    const volley = this.findPlasmaVolley(b.volleyId);
+    if (!volley) return;
+    if (b.uid === volley.firstUid && !volley.firstEnded) {
+      volley.firstEnded = true;
+      volley.firstEndX = b.x;
+      volley.firstEndZ = b.z;
+    }
+    volley.remaining = Math.max(0, volley.remaining - 1);
+    if (volley.remaining <= 0) this.finishPlasmaVolley(volley);
+  }
+
+  private finishPlasmaVolley(volley: PlasmaVolley): void {
+    if (!volley.alive) return;
+    if (!volley.placed && this._state === 'playing') {
+      this.spawnBurningZone(volley.firstEndX, volley.firstEndZ);
+      volley.placed = true;
+    }
+    volley.alive = false;
+    volley.remaining = 0;
+  }
+
+  private spawnBurningZone(x: number, z: number): void {
+    let slot: BurningZone | null = null;
+    for (const zone of this.burningZones) {
+      if (!zone.active) {
+        slot = zone;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.burningZones[0];
+      for (const zone of this.burningZones) {
+        if (zone.spawnSeq < slot.spawnSeq) slot = zone;
+      }
+    }
+    slot.active = true;
+    slot.x = x;
+    slot.z = z;
+    slot.radius = CANARY_ZONE_RADIUS;
+    slot.maxLife = CANARY_ZONE_LIFETIME;
+    slot.life = CANARY_ZONE_LIFETIME;
+    slot.tickCd = 0;
+    slot.spawnSeq = this.nextZoneSeq++;
+    this.spawnBurst(x, 0.6, z, 10, COLORS.canary, 8);
+    this.addShockwave(x, z, CANARY_ZONE_RADIUS, COLORS.canary, 0.28);
+  }
+
+  private updateBurningZones(dt: number): void {
+    for (const zone of this.burningZones) {
+      if (!zone.active) continue;
+      zone.life -= dt;
+      zone.tickCd -= dt;
+      if (zone.tickCd <= 0) {
+        zone.tickCd += CANARY_ZONE_TICK;
+        this.spawnBurst(zone.x, 0.45, zone.z, 3, COLORS.canary, 6);
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          if (this._state !== 'playing') return;
+          const e = this.enemies[j];
+          if (e && Math.hypot(e.x - zone.x, e.z - zone.z) < zone.radius + e.radius * 0.5) {
+            this.damageEnemyAt(j, CANARY_ZONE_DAMAGE, 2, false, zone.x, zone.z, true);
+          }
+        }
+        if (this._state === 'playing' && this.bossActive && Math.hypot(this.bossX - zone.x, this.bossZ - zone.z) < zone.radius + 2.5) {
+          this.damageBoss(CANARY_ZONE_DAMAGE * 0.7, zone.x, zone.z);
+        }
+        if (this._state === 'playing' && this.pipelineNodeActive() && Math.hypot(this.incidentSpawnX - zone.x, this.incidentSpawnZ - zone.z) < zone.radius + PIPELINE_NODE_RADIUS) {
+          this.damagePipelineNode(CANARY_ZONE_DAMAGE, zone.x, zone.z);
+        }
+      }
+      if (zone.life <= 0) zone.active = false;
+    }
+  }
+
+  private explodeDuckBlast(x: number, z: number, damage: number): void {
+    this.spawnBurst(x, 1.15, z, 16, 0xff3fb4, 11);
+    this.addShockwave(x, z, DUCK_BLAST_RADIUS, 0xffd43b, 0.28);
+    for (let j = this.enemies.length - 1; j >= 0; j--) {
+      if (this._state !== 'playing') return;
+      const e = this.enemies[j];
+      if (e && Math.hypot(e.x - x, e.z - z) < DUCK_BLAST_RADIUS + e.radius) {
+        this.damageEnemyAt(j, damage, 10, true, x, z, true);
+      }
+    }
+    if (this._state === 'playing' && this.bossActive && Math.hypot(this.bossX - x, this.bossZ - z) < DUCK_BLAST_RADIUS + 2.5) {
+      this.damageBoss(damage * 0.8, x, z);
+    }
+    if (this._state === 'playing' && this.pipelineNodeActive() && Math.hypot(this.incidentSpawnX - x, this.incidentSpawnZ - z) < DUCK_BLAST_RADIUS + PIPELINE_NODE_RADIUS) {
+      this.damagePipelineNode(damage, x, z);
+    }
+  }
+
+  private distPointToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq <= 1e-8) return Math.hypot(px - ax, pz - az);
+    let t = ((px - ax) * abx + (pz - az) * abz) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+  }
+
+  private tryBranchRailBeam(b: Bullet): void {
+    if (!b.canBranch || b.isBranch || b.style !== 4) return;
+    if (!this.isWeaponEvolutionActive('rail')) return;
+    const drones = this.upgrades.drones ?? 0;
+    if (drones <= 0) return;
+    for (let d = 0; d < drones; d++) {
+      const bit = 1 << d;
+      if (b.branchedMask & bit) continue;
+      const a = -this.ambientTime * 2.4 + (d / drones) * Math.PI * 2;
+      const sx = this.px + Math.sin(a) * 2.5;
+      const sz = this.pz + Math.cos(a) * 2.5;
+      if (this.distPointToSegment(sx, sz, b.prevX, b.prevZ, b.x, b.z) > RAIL_BRANCH_RANGE) continue;
+      b.branchedMask |= bit;
+      this.spawnRailBranches(sx, sz, b.damage);
+    }
+  }
+
+  private spawnRailBranches(sx: number, sz: number, damage: number): void {
+    const picked: { x: number; z: number }[] = [];
+    for (let n = 0; n < RAIL_BRANCH_COUNT; n++) {
+      let best = RAIL_BRANCH_TARGET_RANGE * RAIL_BRANCH_TARGET_RANGE;
+      let bx = 0;
+      let bz = 0;
+      let found = false;
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        let used = false;
+        for (const p of picked) {
+          if (p.x === e.x && p.z === e.z) {
+            used = true;
+            break;
+          }
+        }
+        if (used) continue;
+        const d2 = (e.x - sx) * (e.x - sx) + (e.z - sz) * (e.z - sz);
+        if (d2 < best) {
+          best = d2;
+          bx = e.x;
+          bz = e.z;
+          found = true;
+        }
+      }
+      if (!found) break;
+      picked.push({ x: bx, z: bz });
+      const ang = Math.atan2(bx - sx, bz - sz);
+      const branch = this.spawnBullet(sx, sz, ang, 68, damage, false, false, 4, 999, 0, true, 0.85);
+      if (branch) {
+        branch.isBranch = true;
+        branch.canBranch = false;
+      }
     }
   }
 
@@ -4076,6 +4491,16 @@ export class FridayGame {
 
     // Ducks
     const duckLvl = this.upgrades.ducks ?? 0;
+    const duckEvolved = this.isWeaponEvolutionActive('void');
+    if (this.duckMat) {
+      if (duckEvolved) {
+        this.duckMat.emissive.setHex(0xff3fb4);
+        this.duckMat.emissiveIntensity = 1.55 + Math.sin(t * 8) * 0.35;
+      } else {
+        this.duckMat.emissive.setHex(0x3a2600);
+        this.duckMat.emissiveIntensity = 0.4;
+      }
+    }
     for (let i = 0; i < this.duckMeshes.length; i++) {
       const m = this.duckMeshes[i];
       if (i < duckLvl && this._state !== 'gameover') {
@@ -4083,11 +4508,22 @@ export class FridayGame {
         const a = t * 3.6 + (i / duckLvl) * Math.PI * 2;
         m.position.set(visPx + Math.sin(a) * 3.3, 1.05 + Math.sin(t * 10 + i) * 0.12, visPz + Math.cos(a) * 3.3);
         m.rotation.y = Math.atan2(Math.cos(a), -Math.sin(a));
+        m.scale.setScalar(duckEvolved ? 1.22 : 1);
       } else m.visible = false;
     }
 
     // Companion drones
     const droneLvl = this.upgrades.drones ?? 0;
+    const droneEvolved = this.isWeaponEvolutionActive('rail');
+    if (this.droneMat) {
+      if (droneEvolved) {
+        this.droneMat.emissive.setHex(0xffd43b);
+        this.droneMat.emissiveIntensity = 1.7 + Math.sin(t * 10) * 0.35;
+      } else {
+        this.droneMat.emissive.setHex(0x0a3f3c);
+        this.droneMat.emissiveIntensity = 0.7;
+      }
+    }
     for (let i = 0; i < this.droneMeshes.length; i++) {
       const m = this.droneMeshes[i];
       if (i < droneLvl && this._state !== 'gameover') {
@@ -4095,6 +4531,7 @@ export class FridayGame {
         const a = -t * 2.4 + (i / droneLvl) * Math.PI * 2;
         m.position.set(visPx + Math.sin(a) * 2.5, 2.45 + Math.sin(t * 8 + i) * 0.14, visPz + Math.cos(a) * 2.5);
         m.rotation.y = t * 2;
+        m.scale.setScalar(droneEvolved ? 1.28 : 1);
       } else m.visible = false;
     }
 
@@ -4168,8 +4605,19 @@ export class FridayGame {
       if (b.style === 1 || b.style === 4) {
         this.dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0);
         if (b.style === 4) {
-          this.dummy.scale.set(1.05, 0.9, 2.7);
-          this.tmpColor.setRGB(1.0, 0.74, 0.1);
+          if (b.isBranch) {
+            this.dummy.scale.set(0.72, 0.7, 2.15);
+            this.tmpColor.setRGB(0.35, 1.35, 1.15);
+          } else if (this.isWeaponEvolutionActive('rail')) {
+            this.dummy.scale.set(1.2, 1.05, 3.05);
+            this.tmpColor.setRGB(1.35, 1.15, 0.35);
+          } else {
+            this.dummy.scale.set(1.05, 0.9, 2.7);
+            this.tmpColor.setRGB(1.0, 0.74, 0.1);
+          }
+        } else if (this.isWeaponEvolutionActive('laser')) {
+          this.dummy.scale.set(0.82, 0.9, 1.85);
+          this.tmpColor.setRGB(0.72, 1.35, 1.55);
         } else {
           this.dummy.scale.set(0.65, 0.75, 1.5);
           this.tmpColor.setRGB(0.1, 0.95, 0.9);
@@ -4184,6 +4632,9 @@ export class FridayGame {
         if (b.style === 3) {
           this.dummy.scale.setScalar(1.9 + Math.sin(t * 18) * 0.18);
           this.tmpColor.setRGB(1.65, 0.25, 1.15);
+        } else if (this.isWeaponEvolutionActive('plasma')) {
+          this.dummy.scale.setScalar(1.22 + Math.sin(t * 16) * 0.08);
+          this.tmpColor.setRGB(0.85, 1.55, 0.28);
         } else {
           this.dummy.scale.setScalar(1.05);
           this.tmpColor.setRGB(1.75, 0.85, 0.2);
@@ -4200,6 +4651,9 @@ export class FridayGame {
       } else if (b.fromDrone) {
         this.dummy.scale.set(0.62, 0.62, 1.35);
         this.tmpColor.setRGB(0.35, 1.4, 1.4);
+      } else if (this.isWeaponEvolutionActive('macro')) {
+        this.dummy.scale.set(1.48, 1.48, 1.72);
+        this.tmpColor.setRGB(1.35, 1.45, 0.55);
       } else {
         this.dummy.scale.set(1.32, 1.32, 1.55);
         this.tmpColor.setRGB(1.05, 1.28, 0.78);
@@ -4391,6 +4845,40 @@ export class FridayGame {
     this.ventJetMesh.count = jetc;
     this.ventJetMesh.instanceMatrix.needsUpdate = true;
     if (this.ventJetMesh.instanceColor) this.ventJetMesh.instanceColor.needsUpdate = true;
+
+    let canaryC = 0;
+    for (const zone of this.burningZones) {
+      if (!zone.active || canaryC >= CANARY_ZONE_MAX) continue;
+      const fade = Math.max(0.25, zone.life / zone.maxLife);
+      const pulse = 1 + Math.sin(t * 9 + zone.spawnSeq) * 0.06;
+      this.dummy.position.set(zone.x, 0.08, zone.z);
+      this.dummy.rotation.set(0, t * 1.4 + zone.spawnSeq, 0);
+      this.dummy.scale.set(zone.radius * pulse, 1, zone.radius * pulse);
+      this.dummy.updateMatrix();
+      this.canaryRingMesh.setMatrixAt(canaryC, this.dummy.matrix);
+      this.canaryDiscMesh.setMatrixAt(canaryC, this.dummy.matrix);
+      this.tmpColor.setHex(COLORS.canary);
+      this.canaryRingMesh.setColorAt(canaryC, this.tmpColor);
+      this.tmpColor.setHex(COLORS.canaryCore);
+      this.canaryDiscMesh.setColorAt(canaryC, this.tmpColor);
+      this.dummy.position.set(zone.x, 0.04, zone.z);
+      this.dummy.rotation.set(0, -t * 3.2, 0);
+      this.dummy.scale.set(zone.radius * 0.72, 1.6 + fade * 1.4, zone.radius * 0.72);
+      this.dummy.updateMatrix();
+      this.canaryFlameMesh.setMatrixAt(canaryC, this.dummy.matrix);
+      this.tmpColor.setRGB(0.72, 1.35, 0.22);
+      this.canaryFlameMesh.setColorAt(canaryC, this.tmpColor);
+      canaryC++;
+    }
+    this.canaryRingMesh.count = canaryC;
+    this.canaryDiscMesh.count = canaryC;
+    this.canaryFlameMesh.count = canaryC;
+    this.canaryRingMesh.instanceMatrix.needsUpdate = true;
+    this.canaryDiscMesh.instanceMatrix.needsUpdate = true;
+    this.canaryFlameMesh.instanceMatrix.needsUpdate = true;
+    if (this.canaryRingMesh.instanceColor) this.canaryRingMesh.instanceColor.needsUpdate = true;
+    if (this.canaryDiscMesh.instanceColor) this.canaryDiscMesh.instanceColor.needsUpdate = true;
+    if (this.canaryFlameMesh.instanceColor) this.canaryFlameMesh.instanceColor.needsUpdate = true;
 
     this.syncIncidentVisuals(t);
 
