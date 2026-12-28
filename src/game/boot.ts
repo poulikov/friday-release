@@ -3,6 +3,7 @@ import type { UpgradeKey } from './config';
 import type { DealId } from './deals';
 import type { EvolutionId } from './evolutions';
 import { FridayGame } from './game';
+import type { StageId } from './stages';
 
 declare global {
   interface Window {
@@ -32,6 +33,8 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
   };
   window.__gameDebug = {
     jumpToWave: (n: number) => current?.debugJumpToWave(n),
+    setStage: (id: StageId) => current?.debugSetStage(id),
+    stage: () => current?.debugStageSnapshot(),
     busy: () => current?.debugBusyScene(),
     gameOver: () => current?.debugForceGameOver(),
     victory: () => current?.debugForceVictory(),
