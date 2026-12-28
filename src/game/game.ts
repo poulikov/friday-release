@@ -1737,6 +1737,15 @@ export class FridayGame {
     while (this.pickups.length) this.releasePickupAt(this.pickups.length - 1);
   }
 
+  debugSpawnPickup(kind: number, x: number, z: number, value = 15): { kind: number; x: number; z: number; value: number } | null {
+    if (this._state !== 'playing') this.startRun();
+    this.spawnPickup(kind, x, z, value);
+    const spawned = this.pickups[this.pickups.length - 1];
+    if (!spawned) return null;
+    this.emit();
+    return { kind: spawned.kind, x: spawned.x, z: spawned.z, value: spawned.value };
+  }
+
   debugSetHotfix(value: number): void {
     this.hotfix = Math.max(0, Math.min(100, value));
   }
@@ -1802,12 +1811,23 @@ export class FridayGame {
     hp: number;
     maxHp: number;
     score: number;
+    hotfix: number;
     wave: number;
     waveQuota: number;
     bossHp: number;
     bossMaxHp: number;
     bossActive: boolean;
     state: ScreenState;
+    pickupCount: number;
+    pickups: { kind: number; x: number; z: number; value: number }[];
+    ventSpawnTimer: number;
+    waveSpawnDelay: number;
+    vents: { x: number; z: number; timer: number; state: number }[];
+    dashCooldown: number;
+    dashTimer: number;
+    bonusUpgradeQueued: boolean;
+    bonusUpgradePick: boolean;
+    creditUpgrade: boolean;
   } {
     return {
       wallet: this.tokenWallet,
@@ -1831,12 +1851,33 @@ export class FridayGame {
       hp: this.hp,
       maxHp: this.maxHp,
       score: Math.floor(this.score),
+      hotfix: this.hotfix,
       wave: this.wave,
       waveQuota: this.waveQuota,
       bossHp: this.bossHp,
       bossMaxHp: this.bossMaxHp,
       bossActive: this.bossActive,
       state: this._state,
+      pickupCount: this.pickups.length,
+      pickups: this.pickups.map((pickup) => ({
+        kind: pickup.kind,
+        x: pickup.x,
+        z: pickup.z,
+        value: pickup.value,
+      })),
+      ventSpawnTimer: this.ventSpawnTimer,
+      waveSpawnDelay: this.waveSpawnDelay,
+      vents: this.vents.filter((vent) => vent.active).map((vent) => ({
+        x: vent.x,
+        z: vent.z,
+        timer: vent.timer,
+        state: vent.state,
+      })),
+      dashCooldown: this.dashCooldown,
+      dashTimer: this.dashTimer,
+      bonusUpgradeQueued: this.bonusUpgradeQueued,
+      bonusUpgradePick: this.bonusUpgradePick,
+      creditUpgrade: this.creditUpgradePicksRemaining > 0,
     };
   }
 
@@ -2021,7 +2062,7 @@ export class FridayGame {
     equippedWeapon: WeaponId;
     activeEvolution: EvolutionId | null;
     bulletCount: number;
-    bullets: { x: number; z: number; vx: number; vz: number; style: number; pierce: number; isBranch: boolean; canBranch: boolean; volleyId: number; fromDrone: boolean }[];
+    bullets: { x: number; z: number; vx: number; vz: number; style: number; pierce: number; isBranch: boolean; canBranch: boolean; volleyId: number; fromDrone: boolean; damage: number }[];
     enemies: { kind: number; x: number; z: number; hp: number; freezeTimer: number; radius: number }[];
     burningZones: { x: number; z: number; radius: number; life: number; tickCd: number }[];
     ducks: { x: number; z: number }[];
@@ -2048,6 +2089,7 @@ export class FridayGame {
         canBranch: b.canBranch,
         volleyId: b.volleyId,
         fromDrone: b.fromDrone,
+        damage: b.damage,
       })),
       enemies: this.enemies.map((e) => ({
         kind: e.kind,
