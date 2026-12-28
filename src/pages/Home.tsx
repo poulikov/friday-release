@@ -458,6 +458,17 @@ export default function Home() {
                 <strong>ВОЛНА {snap.wave}{!snap.endless && snap.wave <= snap.victoryWave ? `/${snap.victoryWave}` : ' · ∞'}</strong>
                 <span className="wave-title-text">{snap.waveTitle}</span>
               </div>
+              <div className="hud-stage" data-hud-stage="true">
+                <span data-hud-stage-label="true">{snap.stageHudLabel}</span>
+                {snap.gateEffectLabel && (
+                  <em
+                    className={`hud-gate-effect ${snap.activeGateEffect === 'urgentPatch' ? 'urgent' : 'coffee'}`}
+                    data-hud-gate-effect="true"
+                  >
+                    {snap.gateEffectLabel}
+                  </em>
+                )}
+              </div>
               {!snap.bossActive && (
                 <div className="wave-progress-track" title={`Закрыто ${snap.killsInWave} из ${snap.waveQuota}`}>
                   <div style={{ width: `${snap.waveProgress * 100}%` }} />
@@ -563,7 +574,7 @@ export default function Home() {
             </div>
           )}
 
-          {state === 'playing' && !showHelp && !showArsenal && snap.weaponEvolution && (
+          {state === 'playing' && !showHelp && !showArsenal && snap.weaponEvolution && !snap.gatePhase && (
             <div
               className={`hud-evolution ${snap.weaponEvolution.unlocked ? 'unlocked' : ''}${snap.incident ? ' below-incident' : ''}${snap.bossActive ? ' below-boss' : ''}`}
               data-evo-hud="true"
@@ -610,7 +621,7 @@ export default function Home() {
           )}
 
           {snap.hint && state === 'playing' && !isTouch && (
-            <div className="hint-bar"><Crosshair size={15} /><span>{snap.hint}</span></div>
+            <div className="hint-bar" data-hud-hint="true"><Crosshair size={15} /><span>{snap.hint}</span></div>
           )}
 
           {/* Touch controls */}
@@ -685,8 +696,8 @@ export default function Home() {
               </div>
             </>
           )}
-          {isTouch && snap.hint && state === 'playing' && !joyVec.active && (
-            <div className="hint-bar touch-hint"><span>{snap.hint}</span></div>
+          {isTouch && snap.hint && state === 'playing' && (!joyVec.active || snap.gatePhase) && (
+            <div className="hint-bar touch-hint" data-hud-hint="true"><span>{snap.hint}</span></div>
           )}
         </>
       )}
@@ -716,6 +727,9 @@ export default function Home() {
                 <span key={t.text} className={`forecast-chip ${t.fresh ? 'fresh' : ''}`}>{t.fresh ? 'НОВОЕ · ' : ''}{t.text}</span>
               ))}
             </div>
+            {snap.nextWaveOpensGates && (
+              <div className="forecast-gates" data-forecast-gates="true">После выбора: шлюзы следующего этапа</div>
+            )}
           </div>
           <div className="upgrade-cards">
             {(snap.choiceCards?.length
@@ -831,6 +845,16 @@ export default function Home() {
             <div className="modal-tag">PROCESS SUSPENDED</div>
             <h2>ПАУЗА</h2>
             <p className="modal-sub">Серверы на холостом ходу. Баги делают вид, что ничего не трогали.</p>
+            {snap && (
+              <div className="pause-stage" data-pause-stage="true">
+                <div className="pause-stage-title">Этап {snap.stageOrdinal}/4 · {snap.stageName}</div>
+                <div className="pause-stage-range" data-pause-stage-range="true">{snap.stageWaveRange}</div>
+                <div className="pause-stage-rule" data-pause-stage-rule="true">Правило: {snap.stageRule}</div>
+                <div className="pause-stage-gate" data-pause-gate-effect="true">
+                  Эффект шлюза: {snap.pauseGateEffect ?? 'нет'}
+                </div>
+              </div>
+            )}
             {takenDeals.length > 0 && (
               <div className="pause-deals" data-pause-deals="true">
                 <div className="pause-deals-title">Заключённые сделки</div>

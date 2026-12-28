@@ -3,6 +3,8 @@
  * throttled in hot paths so mass bug pops never clip the mix.
  */
 
+import type { StageId } from './stages';
+
 export type SfxName =
   | 'shoot'
   | 'hit'
@@ -25,7 +27,49 @@ export type SfxName =
   | 'evolution'
   | 'deal'
   | 'reroll'
-  | 'debt';
+  | 'debt'
+  | 'gateOpen'
+  | 'gateEnter'
+  | 'stageChange'
+  | 'scanner';
+
+interface StageMusicTheme {
+  bassRoots: number[];
+  scale: number[];
+  bassType: OscillatorType;
+  leadType: OscillatorType;
+}
+
+const STAGE_MUSIC: Record<StageId, StageMusicTheme> = {
+  // D minor drive: the original Friday-night loop.
+  dev: {
+    bassRoots: [73.42, 87.31, 65.41, 98.0],
+    scale: [293.66, 349.23, 440, 523.25, 587.33, 698.46],
+    bassType: 'sawtooth',
+    leadType: 'square',
+  },
+  // F mixolydian: brighter QA pulse.
+  staging: {
+    bassRoots: [87.31, 98.0, 110.0, 130.81],
+    scale: [349.23, 392.0, 440, 523.25, 587.33, 698.46],
+    bassType: 'triangle',
+    leadType: 'triangle',
+  },
+  // A dorian: warmer canary contour.
+  preprod: {
+    bassRoots: [110.0, 130.81, 146.83, 98.0],
+    scale: [440, 493.88, 523.25, 587.33, 659.25, 739.99],
+    bassType: 'triangle',
+    leadType: 'sine',
+  },
+  // E phrygian: emergency Production tension.
+  prod: {
+    bassRoots: [82.41, 87.31, 98.0, 77.78],
+    scale: [329.63, 349.23, 392.0, 493.88, 523.25, 587.33],
+    bassType: 'sawtooth',
+    leadType: 'sawtooth',
+  },
+};
 
 const MUTE_KEY = 'fridayRelease.muted';
 
@@ -57,6 +101,7 @@ export class AudioSystem {
   private musicPlaying = false;
   private intensity = 0; // 0..1 drives arp/hats
   private bossLayer = false;
+  private stageTheme: StageMusicTheme = STAGE_MUSIC.dev;
   private lastSfx: Record<string, number> = {};
   private disposed = false;
   muted = readMuted();
@@ -117,6 +162,10 @@ export class AudioSystem {
   setIntensity(value: number, boss = false): void {
     this.intensity = Math.max(0, Math.min(1, value));
     this.bossLayer = boss;
+  }
+
+  setStageTheme(stage: StageId): void {
+    this.stageTheme = STAGE_MUSIC[stage] ?? STAGE_MUSIC.dev;
   }
 
   private tone(
@@ -275,6 +324,29 @@ export class AudioSystem {
         this.tone('square', 147, 73, 0.32, 0.13, out, 0.08);
         this.noise(0.2, 0.14, 640, 'lowpass', out, 0.04);
         break;
+      case 'gateOpen':
+        this.noise(0.22, 0.16, 1800, 'bandpass', out);
+        this.tone('sine', 220, 440, 0.18, 0.16, out);
+        this.tone('triangle', 440, 880, 0.2, 0.13, out, 0.08);
+        this.tone('sine', 659, 988, 0.16, 0.1, out, 0.16);
+        break;
+      case 'gateEnter':
+        this.tone('triangle', 392, 523, 0.1, 0.16, out);
+        this.tone('sine', 523, 659, 0.12, 0.15, out, 0.07);
+        this.tone('triangle', 784, 1046, 0.16, 0.13, out, 0.14);
+        this.noise(0.1, 0.08, 3200, 'highpass', out, 0.1);
+        break;
+      case 'stageChange':
+        this.tone('sawtooth', 146, 196, 0.22, 0.14, out);
+        this.tone('triangle', 294, 392, 0.2, 0.13, out, 0.06);
+        this.tone('sine', 440, 587, 0.24, 0.12, out, 0.12);
+        this.tone('triangle', 587, 784, 0.26, 0.1, out, 0.2);
+        break;
+      case 'scanner':
+        this.tone('square', 1480, 420, 0.16, 0.12, out);
+        this.tone('sine', 2100, 980, 0.12, 0.08, out, 0.03);
+        this.noise(0.1, 0.1, 4200, 'highpass', out);
+        break;
     }
   }
 
@@ -319,20 +391,20 @@ export class AudioSystem {
       if (s % 2 === 1 || (this.intensity > 0.55 && s % 2 === 0)) {
         this.noise(0.035, 0.05 + this.intensity * 0.05, 7000, 'highpass', out, when);
       }
-      // Bassline: D minor-ish driving progression
-      const roots = [73.42, 87.31, 65.41, 98.0]; // D2 F2 C2 G2
-      const root = roots[bar];
+      // Bassline follows the current stage theme; intensity and boss layer stay independent.
+      const theme = this.stageTheme;
+      const root = theme.bassRoots[bar] ?? theme.bassRoots[0];
       const bassPattern = [1, 0, 1, 0.5, 0, 1, 0, 1, 1, 0, 0.75, 0, 1, 0, 1.5, 0];
       const bmul = bassPattern[s];
       if (bmul) {
-        this.tone('sawtooth', root * bmul, root * bmul * 0.98, stepDur * 1.7, 0.13, out, when);
+        this.tone(theme.bassType, root * bmul, root * bmul * 0.98, stepDur * 1.7, 0.13, out, when);
       }
       // Lead arp fades in with engagement
       if (this.intensity > 0.12 && s % 2 === 0) {
-        const scale = [293.66, 349.23, 440, 523.25, 587.33, 698.46];
+        const scale = theme.scale;
         const idx = (s / 2 + bar * 2) % scale.length;
         const note = scale[idx] * (this.bossLayer && s % 4 === 0 ? 0.5 : 1);
-        this.tone('square', note, note * 1.005, stepDur * 1.4, 0.045 + this.intensity * 0.035, out, when);
+        this.tone(theme.leadType, note, note * 1.005, stepDur * 1.4, 0.045 + this.intensity * 0.035, out, when);
       }
       this.nextStepTime += stepDur;
       this.step++;
