@@ -317,7 +317,7 @@ const STORAGE_KEY = 'fridayRelease.career.v1';
 
 const WEAPON_IDS = new Set<string>(WEAPONS.map((w) => w.id));
 const MERIT_IDS = new Set<string>(MERITS.map((m) => m.id));
-const THREAT_IDS = new Set<string>(['k4', 'k5', 'k6', 'vent']);
+const THREAT_IDS = new Set<string>(['k4', 'k5', 'k6', 'vent', 'scanner', 'sector', 'conveyor']);
 
 const MAX_XP = 1_000_000_000_000;
 const MAX_COUNTER = 1_000_000_000;

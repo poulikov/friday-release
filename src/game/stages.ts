@@ -1,6 +1,6 @@
 /**
- * Release-pipeline stage registry for «Пайплайн сред» (#27 / #52 / #53).
- * HUD labels, banners, and audio land in later issues.
+ * Release-pipeline stage registry for «Пайплайн сред» (#27 / #52 / #53 / #54).
+ * HUD copy, gate labels, and environment-rule text live here.
  */
 
 export type StageId = 'dev' | 'staging' | 'preprod' | 'prod';
@@ -63,6 +63,8 @@ export interface StageDescriptor {
   startWave: number;
   /** Last campaign wave of the stage. `null` means the stage continues in endless mode. */
   endWave: number | null;
+  /** Short arena-rule copy for HUD, pause, banners, and the next-wave forecast. */
+  rule: string;
   visualTheme: StageVisualTheme;
 }
 
@@ -253,6 +255,7 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     subtitle: 'Локальная песочница',
     startWave: 1,
     endWave: 3,
+    rule: 'Просторная пустая арена',
     visualTheme: DEV_THEME,
   },
   staging: {
@@ -261,6 +264,7 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     subtitle: 'Проверка перед выкладкой',
     startWave: 4,
     endWave: 6,
+    rule: 'Стойки-укрытия и сканер автотестов',
     visualTheme: STAGING_THEME,
   },
   preprod: {
@@ -269,6 +273,7 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     subtitle: 'Канареечный контур',
     startWave: 7,
     endWave: 9,
+    rule: 'Конвейеры и отключаемые секторы',
     visualTheme: PREPROD_THEME,
   },
   prod: {
@@ -277,6 +282,7 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     subtitle: 'Вечерний релиз',
     startWave: 10,
     endWave: null,
+    rule: 'Аварийная арена Production',
     visualTheme: PROD_THEME,
   },
 };
@@ -306,6 +312,21 @@ export function isLastWaveOfStage(wave: number): boolean {
   return n === 3 || n === 6 || n === 9;
 }
 
+export function isFirstWaveOfStage(wave: number): boolean {
+  const n = Math.floor(wave);
+  return n === getStage(stageIdForWave(n)).startWave;
+}
+
+export function stageWaveRangeLabel(id: StageId): string {
+  const stage = getStage(id);
+  if (stage.endWave == null) return `волны ${stage.startWave}+`;
+  return `волны ${stage.startWave}–${stage.endWave}`;
+}
+
+export function stageHudLabel(id: StageId): string {
+  return `${stageOrdinal(id)}/4 · ${getStage(id).name}`;
+}
+
 export type GateId = 'urgentPatch' | 'coffeeRoom';
 
 export const GATE_IDS: readonly GateId[] = ['urgentPatch', 'coffeeRoom'];
@@ -314,6 +335,9 @@ export interface GateDescriptor {
   id: GateId;
   name: string;
   description: string;
+  shortEffect: string;
+  price: string | null;
+  color: string;
 }
 
 export const GATES: Record<GateId, GateDescriptor> = {
@@ -321,13 +345,32 @@ export const GATES: Record<GateId, GateDescriptor> = {
     id: 'urgentPatch',
     name: 'Срочный патч',
     description: 'Следующий этап сложнее, но сразу даётся ещё один выбор апгрейда',
+    shortEffect: 'сложнее этап, +1 апгрейд',
+    price: '− HP врагов +15%',
+    color: '#ff4b63',
   },
   coffeeRoom: {
     id: 'coffeeRoom',
     name: 'Кофе-комната',
     description: 'HP восстанавливается полностью и даётся один бесплатный переброс карточек',
+    shortEffect: 'полное HP и бесплатный переброс',
+    price: null,
+    color: '#c6ff3e',
   },
 };
+
+export function gateHudEffectLabel(effect: GateId | null, freeReroll: boolean): string | null {
+  if (effect === 'urgentPatch') return 'Срочный патч';
+  if (freeReroll) return 'Бесплатный переброс';
+  return null;
+}
+
+export function gatePauseEffectLabel(effect: GateId | null, freeReroll: boolean): string | null {
+  if (!effect) return null;
+  if (effect === 'urgentPatch') return 'Срочный патч';
+  if (freeReroll) return 'Кофе-комната · бесплатный переброс';
+  return 'Кофе-комната';
+}
 
 export function isGateId(value: string): value is GateId {
   return (GATE_IDS as readonly string[]).includes(value);

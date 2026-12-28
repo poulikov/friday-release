@@ -159,8 +159,11 @@ import {
   conveyorPush,
   coversForStage,
   firstScannerDelayForWave,
+  gateHudEffectLabel,
+  gatePauseEffectLabel,
   getGate,
   getStage,
+  isFirstWaveOfStage,
   isGateId,
   isStageId,
   lerpStageTheme,
@@ -174,8 +177,10 @@ import {
   resolveCoverCollision,
   sectorIndexAt,
   shouldOpenGatesAfterWave,
+  stageHudLabel,
   stageIdForWave,
   stageOrdinal,
+  stageWaveRangeLabel,
   steerAroundCovers,
   type ConveyorLane,
   type CoverObstacle,
@@ -300,12 +305,18 @@ export interface HudSnapshot {
   stageOrdinal: number;
   stageStartWave: number;
   stageEndWave: number | null;
+  stageRule: string;
+  stageHudLabel: string;
+  stageWaveRange: string;
   environmentObjects: HudEnvironmentObject[];
   gatePhase: boolean;
   gates: HudGate[];
   selectedGate: GateId | null;
   activeGateEffect: GateId | null;
   freeReroll: boolean;
+  gateEffectLabel: string | null;
+  pauseGateEffect: string | null;
+  nextWaveOpensGates: boolean;
 }
 
 export interface HudEnvironmentObject {
@@ -946,7 +957,7 @@ export class FridayGame {
           vertexColors: true,
           roughness: 0.32,
           metalness: 0.25,
-          emissive: i === 0 ? 0xff4b63 : 0x33e6dc,
+          emissive: i === 0 ? 0xff4b63 : 0xc6ff3e,
           emissiveIntensity: 0.85,
           transparent: true,
           opacity: 0.95,
@@ -1287,12 +1298,20 @@ export class FridayGame {
       stageOrdinal: stageOrdinal(this.stageId),
       stageStartWave: getStage(this.stageId).startWave,
       stageEndWave: getStage(this.stageId).endWave,
+      stageRule: getStage(this.stageId).rule,
+      stageHudLabel: stageHudLabel(this.stageId),
+      stageWaveRange: stageWaveRangeLabel(this.stageId),
       environmentObjects: this.hudEnvironmentObjects(),
       gatePhase: this.gatePhase,
       gates: this.gates.map((gate) => ({ id: gate.id, name: getGate(gate.id).name, x: gate.x, z: gate.z })),
       selectedGate: this.selectedGate,
       activeGateEffect: this.activeGateEffect,
       freeReroll: this.freeReroll,
+      gateEffectLabel: gateHudEffectLabel(this.activeGateEffect, this.freeReroll),
+      pauseGateEffect: gatePauseEffectLabel(this.activeGateEffect, this.freeReroll),
+      nextWaveOpensGates: this._state === 'upgrade'
+        && !this.gateBonusUpgradePick
+        && shouldOpenGatesAfterWave(this.wave, this.endless),
     };
   }
 
@@ -1386,10 +1405,16 @@ export class FridayGame {
     return `${collected} / ${DEPLOY_ARTIFACT_COUNT}`;
   }
 
+  private forecastStageThreats(w: number): { text: string; fresh: boolean }[] {
+    if (!isFirstWaveOfStage(w) || w <= 1) return [];
+    return [{ text: getStage(stageIdForWave(w)).rule, fresh: true }];
+  }
+
   private forecastWaveThreats(w: number): { text: string; fresh: boolean }[] {
     const dealThreats = this.forecastDealThreats(w);
+    const stageThreats = this.forecastStageThreats(w);
     if (w % 5 === 0) {
-      return dealThreats.concat([
+      return dealThreats.concat(stageThreats).concat([
         { text: w === 5 ? 'БОСС: Легаси-Монолит' : `БОСС: ${w >= 10 ? 'Король Техдолга' : 'Монолит'} + миньоны`, fresh: true },
       ]);
     }
@@ -1403,7 +1428,7 @@ export class FridayGame {
     if (w >= 6) list.push({ text: 'Руткиты', fresh: w === 6 });
     if (w >= 7) list.push({ text: 'Форк-бомбы', fresh: w === 7 });
     if (w >= 8) list.push({ text: 'Плотный залп дронов', fresh: false });
-    return dealThreats.concat(list.filter((x) => x.fresh).concat(list.filter((x) => !x.fresh))).slice(0, 6);
+    return dealThreats.concat(stageThreats).concat(list.filter((x) => x.fresh).concat(list.filter((x) => !x.fresh))).slice(0, 7);
   }
 
   private forecastDealThreats(w: number): { text: string; fresh: boolean }[] {
@@ -1566,6 +1591,7 @@ export class FridayGame {
     this.wave = 1;
     this.prepareWave();
     this.stateTransition('playing');
+    this.audio.setStageTheme(this.stageId);
     this.audio.startMusic();
     this.audio.setIntensity(0.15, false);
     this.audio.sfx('wave');
@@ -1608,6 +1634,7 @@ export class FridayGame {
     if (this._state !== 'paused') return;
     this.stateTransition('playing');
     this.input.clearActions();
+    this.audio.setStageTheme(this.stageId);
     this.audio.startMusic();
     this.audio.sfx('ui');
     this.clearFocus();
@@ -1757,6 +1784,12 @@ export class FridayGame {
     this.scannerPhase = 'warn';
     this.scannerTimer = SCANNER_WARN_DURATION;
     this.scannerHitThisPass = false;
+    this.announceNewThreat(
+      'scanner',
+      'НОВАЯ УГРОЗА: СКАНЕР АВТОТЕСТОВ',
+      'Сначала полоса на полу, затем луч. Рывок проходит сквозь луч без урона',
+      'cyan',
+    );
     this.syncEnvironmentVisuals();
     this.emit();
   }
@@ -1769,6 +1802,12 @@ export class FridayGame {
     this.lastSectorIndex = next;
     this.sectorPhase = 'warn';
     this.sectorTimer = SECTOR_WARN_DURATION;
+    this.announceNewThreat(
+      'sector',
+      'НОВАЯ УГРОЗА: ОТКЛЮЧАЕМЫЙ СЕКТОР',
+      'Мигающий сектор пола скоро погаснет и начнёт бить током. Уйди или сделай рывок',
+      'coral',
+    );
     this.syncEnvironmentVisuals();
     this.emit();
   }
@@ -1778,6 +1817,12 @@ export class FridayGame {
     if (this.stageId !== 'preprod') this.debugSetStage('preprod');
     this.conveyorTimers = [CONVEYOR_WARN_DURATION, CONVEYOR_WARN_DURATION];
     for (const lane of this.conveyorLanes) lane.warning = true;
+    this.announceNewThreat(
+      'conveyor',
+      'НОВАЯ УГРОЗА: КОНВЕЙЕР',
+      'Полосы через центр толкают вдоль оси и меняют направление после предупреждения',
+      'cyan',
+    );
     this.syncEnvironmentVisuals();
     this.emit();
   }
@@ -2606,6 +2651,14 @@ export class FridayGame {
     this.covers = coversForStage(this.stageId);
     this.resetEnvironmentHazards();
     this.syncCoverMeshes();
+    if (this.stageId === 'preprod' && this.wave >= 7 && !this.gatePhase) {
+      this.announceNewThreat(
+        'conveyor',
+        'НОВАЯ УГРОЗА: КОНВЕЙЕР',
+        'Полосы через центр толкают вдоль оси и меняют направление после предупреждения',
+        'cyan',
+      );
+    }
   }
 
   private clearEnvironmentObjects(): void {
@@ -2751,6 +2804,12 @@ export class FridayGame {
         this.scannerPhase = 'warn';
         this.scannerTimer = SCANNER_WARN_DURATION;
         this.scannerHitThisPass = false;
+        this.announceNewThreat(
+          'scanner',
+          'НОВАЯ УГРОЗА: СКАНЕР АВТОТЕСТОВ',
+          'Сначала полоса на полу, затем луч. Рывок проходит сквозь луч без урона',
+          'cyan',
+        );
       }
       return;
     }
@@ -2758,6 +2817,7 @@ export class FridayGame {
     if (this.scannerPhase === 'warn' && this.scannerTimer <= 0) {
       this.scannerPhase = 'active';
       this.scannerTimer = SCANNER_ACTIVE_DURATION;
+      this.audio.sfx('scanner');
       return;
     }
     if (this.scannerPhase === 'active') {
@@ -2786,6 +2846,12 @@ export class FridayGame {
         this.lastSectorIndex = this.sectorIndex;
         this.sectorPhase = 'warn';
         this.sectorTimer = SECTOR_WARN_DURATION;
+        this.announceNewThreat(
+          'sector',
+          'НОВАЯ УГРОЗА: ОТКЛЮЧАЕМЫЙ СЕКТОР',
+          'Мигающий сектор пола скоро погаснет и начнёт бить током. Уйди или сделай рывок',
+          'coral',
+        );
       }
       return;
     }
@@ -2835,10 +2901,13 @@ export class FridayGame {
   }
 
   private beginNextWave(): void {
+    const previousStage = this.stageId;
     this.wave++;
     this.prepareWave();
     this.stateTransition('playing');
     this.input.clearActions();
+    this.audio.setStageTheme(this.stageId);
+    this.audio.startMusic();
     this.audio.setIntensity(Math.min(1, 0.18 + this.wave * 0.07), false);
     this.audio.sfx('wave');
     const title = isBossWave(this.wave) ? `БОСС · ВОЛНА ${this.wave}` : `ВОЛНА ${this.wave}`;
@@ -2848,6 +2917,11 @@ export class FridayGame {
       this.pendingBanners.push({ title, sub, tone });
     } else {
       this.showBanner(title, sub, tone, 3.0);
+    }
+    if (this.stageId !== previousStage || (isFirstWaveOfStage(this.wave) && this.wave > 1)) {
+      const stage = getStage(this.stageId);
+      this.pendingBanners.push({ title: stage.name.toUpperCase(), sub: stage.rule, tone: 'cyan' });
+      this.audio.sfx('stageChange');
     }
     this.clearFocus();
     this.emit();
@@ -2867,6 +2941,11 @@ export class FridayGame {
     this.stateTransition('playing');
     this.input.clearActions();
     this.syncGateMeshes();
+    this.hintText = 'Забеги в один из шлюзов';
+    this.audio.setStageTheme(this.stageId);
+    this.audio.startMusic();
+    this.audio.sfx('gateOpen');
+    this.showBanner('ЭТАП ЗАЧИЩЕН', 'Выбери шлюз', 'lime', 3.0);
     this.clearFocus();
     this.emit();
   }
@@ -2883,7 +2962,7 @@ export class FridayGame {
       mesh.position.set(gate.x, 0, gate.z);
       mesh.rotation.y = this.ambientTime * 0.7;
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      mat.emissive.setHex(gate.id === 'urgentPatch' ? 0xff4b63 : 0xffd43b);
+      mat.emissive.setHex(gate.id === 'urgentPatch' ? 0xff4b63 : 0xc6ff3e);
     }
   }
 
@@ -2913,6 +2992,16 @@ export class FridayGame {
     for (const mesh of this.gateMeshes) mesh.visible = false;
     this.beginStageChange(nextStageAfterWave(this.wave), true);
     this.syncEnvironmentToStage();
+    this.audio.setStageTheme(this.stageId);
+    this.audio.sfx('gateEnter');
+    this.hintText = null;
+    const gate = getGate(id);
+    const gateTone = id === 'urgentPatch' ? 'coral' : 'lime';
+    if (id === 'coffeeRoom') {
+      this.showBanner(gate.name.toUpperCase(), gate.shortEffect, gateTone, 2.8);
+    } else {
+      this.pendingBanners.push({ title: gate.name.toUpperCase(), sub: gate.shortEffect, tone: gateTone });
+    }
     if (id === 'coffeeRoom') {
       this.hp = this.maxHp;
       this.freeReroll = true;
@@ -2982,6 +3071,7 @@ export class FridayGame {
     this.stageTransitionElapsed = STAGE_TRANSITION_DURATION;
     this.stageTransitionActive = false;
     this.applyCurrentStageTheme(true);
+    this.audio.setStageTheme('dev');
     this.clearEnvironmentObjects();
     this.clearGateRuntime(true);
   }
@@ -2993,6 +3083,7 @@ export class FridayGame {
   private beginStageChange(id: StageId, animate: boolean): void {
     if (id === this.stageId && !this.stageTransitionActive) {
       this.applyCurrentStageTheme();
+      this.audio.setStageTheme(id);
       return;
     }
     const next = getStage(id).visualTheme;
@@ -3004,6 +3095,7 @@ export class FridayGame {
       this.stageTransitionElapsed = STAGE_TRANSITION_DURATION;
       this.stageTransitionActive = false;
       this.applyCurrentStageTheme(true);
+      this.audio.setStageTheme(id);
       return;
     }
     this.stageFromTheme = this.stageAppliedTheme;
@@ -3012,6 +3104,7 @@ export class FridayGame {
     this.stageTransitionElapsed = 0;
     this.stageTransitionActive = true;
     this.applyCurrentStageTheme(true);
+    this.audio.setStageTheme(id);
   }
 
   private advanceStageTransition(dt: number): void {
@@ -4233,7 +4326,11 @@ export class FridayGame {
     }
 
     // Contextual tutorial hints during the first 28 seconds
-    if (this.wave === 1 && !this.endless) {
+    if (this.gatePhase) {
+      this.hintText = 'Забеги в один из шлюзов';
+    } else if (this.hintText === 'Забеги в один из шлюзов') {
+      this.hintText = null;
+    } else if (this.wave === 1 && !this.endless) {
       if (this.runTime < 8) {
         this.hintText = this.isTouchDevice() ? 'Веди пальцем слева, чтобы двигаться · Бот стреляет сам!' : 'WASD / стрелки — движение · Автоогонь включён · Зажми ЛКМ для прицельного залпа';
       } else if (this.runTime < 16) {
@@ -6476,6 +6573,7 @@ export class FridayGame {
         }
       }
       this.drawIncidentDirectionIndicator(ctx, w, h);
+      this.drawGateLabels(ctx, w, h);
     } else {
       this.hideIncidentIndicator();
     }
@@ -6501,6 +6599,139 @@ export class FridayGame {
       ctx.beginPath();
       ctx.arc(mx, my, 3, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+
+  private wrapOverlayLine(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+    if (ctx.measureText(text).width <= maxWidth) return [text];
+    const words = text.split(' ');
+    const lines: string[] = [];
+    let current = '';
+    for (const word of words) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && ctx.measureText(next).width > maxWidth) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = next;
+      }
+    }
+    if (current) lines.push(current);
+    return lines.length > 0 ? lines : [text];
+  }
+
+  private drawGateLabels(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    if (!this.gatePhase || this.gates.length === 0) return;
+    const compact = w <= 420 || h <= 700;
+    const titleSize = compact ? 11 : 15;
+    const bodySize = compact ? 10 : 12;
+    const lineH = compact ? 13 : 16;
+    const padX = compact ? 7 : 10;
+    const padY = compact ? 6 : 8;
+    const maxLabelW = Math.min(compact ? 168 : 280, w * 0.46);
+    type GateLabelLine = { text: string; kind: 'title' | 'effect' | 'price' };
+    type GateLabelBox = {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      color: string;
+      lines: GateLabelLine[];
+    };
+    const boxes: GateLabelBox[] = [];
+    for (const gate of this.gates) {
+      this.tmpVec.set(gate.x, 3.55, gate.z).project(this.camera);
+      if (this.tmpVec.z > 1 || this.tmpVec.z < -1) continue;
+      const sx = (this.tmpVec.x * 0.5 + 0.5) * w;
+      const sy = (-this.tmpVec.y * 0.5 + 0.5) * h;
+      const spec = getGate(gate.id);
+      ctx.font = `800 ${titleSize}px "JetBrains Mono", monospace`;
+      const titleLines = this.wrapOverlayLine(ctx, spec.name, maxLabelW - padX * 2);
+      ctx.font = `700 ${bodySize}px "JetBrains Mono", monospace`;
+      const effectLines = this.wrapOverlayLine(ctx, spec.shortEffect, maxLabelW - padX * 2);
+      const priceLines = spec.price ? this.wrapOverlayLine(ctx, spec.price, maxLabelW - padX * 2) : [];
+      const contentW = Math.max(
+        ...titleLines.map((line) => {
+          ctx.font = `800 ${titleSize}px "JetBrains Mono", monospace`;
+          return ctx.measureText(line).width;
+        }),
+        ...effectLines.map((line) => {
+          ctx.font = `700 ${bodySize}px "JetBrains Mono", monospace`;
+          return ctx.measureText(line).width;
+        }),
+        ...priceLines.map((line) => ctx.measureText(line).width),
+        48,
+      );
+      const boxW = Math.min(w - 24, contentW + padX * 2);
+      const lines: GateLabelLine[] = [
+        ...titleLines.map((text) => ({ text, kind: 'title' as const })),
+        ...effectLines.map((text) => ({ text, kind: 'effect' as const })),
+        ...priceLines.map((text) => ({ text, kind: 'price' as const })),
+      ];
+      const boxH = padY * 2 + lineH * lines.length;
+      boxes.push({
+        x: sx - boxW / 2,
+        y: sy - boxH - (compact ? 8 : 12),
+        w: boxW,
+        h: boxH,
+        color: spec.color,
+        lines,
+      });
+    }
+    const minX = 12;
+    const maxX = w - 12;
+    const minY = compact ? 108 : 78;
+    const maxY = h - (compact ? 188 : 120);
+    const separate = () => {
+      if (boxes.length !== 2) return;
+      const [a, b] = boxes[0].x <= boxes[1].x ? [boxes[0], boxes[1]] : [boxes[1], boxes[0]];
+      const overlapX = a.x + a.w + 8 > b.x;
+      const overlapY = !(a.y + a.h + 6 < b.y || b.y + b.h + 6 < a.y);
+      if (!overlapX || !overlapY) return;
+      a.x = Math.max(minX, a.x - 10);
+      b.x = Math.min(maxX - b.w, b.x + 10);
+      if (a.x + a.w + 8 > b.x) {
+        a.y = Math.max(minY, a.y - (compact ? 12 : 16));
+        b.y = Math.min(maxY - b.h, b.y + (compact ? 12 : 16));
+      }
+    };
+    separate();
+    for (const box of boxes) {
+      box.x = Math.max(minX, Math.min(maxX - box.w, box.x));
+      box.y = Math.max(minY, Math.min(maxY - box.h, box.y));
+    }
+    separate();
+    for (const box of boxes) {
+      box.x = Math.max(minX, Math.min(maxX - box.w, box.x));
+      box.y = Math.max(minY, Math.min(maxY - box.h, box.y));
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const box of boxes) {
+      const cx = box.x + box.w / 2;
+      ctx.fillStyle = 'rgba(6, 14, 24, 0.9)';
+      ctx.strokeStyle = box.color;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      const r = 8;
+      ctx.moveTo(box.x + r, box.y);
+      ctx.arcTo(box.x + box.w, box.y, box.x + box.w, box.y + box.h, r);
+      ctx.arcTo(box.x + box.w, box.y + box.h, box.x, box.y + box.h, r);
+      ctx.arcTo(box.x, box.y + box.h, box.x, box.y, r);
+      ctx.arcTo(box.x, box.y, box.x + box.w, box.y, r);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      let ty = box.y + padY + lineH / 2;
+      for (const line of box.lines) {
+        ctx.font = line.kind === 'title'
+          ? `800 ${titleSize}px "JetBrains Mono", monospace`
+          : `700 ${bodySize}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = line.kind === 'title' ? box.color : line.kind === 'price' ? '#ff4b63' : '#f3f7ec';
+        ctx.fillText(line.text, cx, ty, box.w - padX * 2);
+        ty += lineH;
+      }
     }
   }
 
