@@ -5,6 +5,7 @@ import { AudioSystem } from './audio';
 import { CareerStore, WEAPONS, getWeaponSpec, type CareerView, type WeaponId } from './career';
 import {
   ARENA_RADIUS,
+  COLORS,
   CRASH_LINES,
   DIFFICULTIES,
   MAX_BULLETS,
@@ -21,14 +22,27 @@ import {
   type UpgradeSpec,
 } from './config';
 import {
+  DEPLOY_COLLECT_RADIUS,
+  DEPLOY_HEAL,
+  DEPLOY_HOTFIX,
   INCIDENTS_AUTO_ENABLED,
   INCIDENT_LABELS,
+  INCIDENT_TOKEN_BURST,
+  INCIDENT_TOKEN_VALUE,
+  PIPELINE_MINI_MAX,
+  PIPELINE_MINI_MIN,
+  PIPELINE_NODE_RADIUS,
+  PIPELINE_SPAWN_INTERVAL,
+  SERVICE_HOLD_DURATION,
+  SERVICE_ZONE_RADIUS,
   incidentQuotaReached,
   incidentTimerFor,
   isBossWave,
+  pickDeployArtifactPoints,
   pickIncidentDelay,
   pickIncidentSpawnPoint,
   pickIncidentType,
+  pipelineNodeMaxHp,
   shouldScheduleIncident,
   type IncidentPhase,
   type IncidentType,
@@ -37,6 +51,7 @@ import {
   buildBossRig,
   buildCoffeeGeometry,
   buildCompanionDroneGeometry,
+  buildDeployArtifactGeometry,
   buildDroneEnemyGeometry,
   buildDuckGeometry,
   buildEnemyBulletGeometry,
@@ -44,6 +59,7 @@ import {
   buildKeycapGeometry,
   buildMergeGeometry,
   buildNullBugGeometry,
+  buildPipelineNodeGeometry,
   buildPlayerRig,
   buildRunnerGeometry,
   buildShardGeometry,
@@ -531,6 +547,18 @@ export class FridayGame {
   private bonusUpgradePick = false;
   private pendingElitePenalty = false;
   private elitePenaltyAppliedThisWave = false;
+  private lastNormalIncidentType: IncidentType | null = null;
+  private incidentHoldProgress = 0;
+  private pipelineHp = 0;
+  private pipelineMaxHp = 0;
+  private pipelineSpawnCd = 0;
+  private pipelineLastBulletUid = 0;
+  private pipelineHitFlash = 0;
+  private incidentArtifacts: { x: number; z: number; collected: boolean }[] = [];
+  private incidentMeshes: THREE.Object3D[] = [];
+  private serviceFillMesh: THREE.Mesh | null = null;
+  private pipelineNodeMesh: THREE.Mesh | null = null;
+  private deployArtifactMeshes: THREE.Mesh[] = [];
   private pendingBombBlasts: PendingBombBlast[] = [];
   private pendingBanners: { title: string; sub: string; tone: 'lime' | 'coral' | 'cyan' }[] = [];
   private onBeforeUnload = () => { this.career.save(); };
@@ -1178,7 +1206,28 @@ export class FridayGame {
     killsInWave: number;
     waveQuota: number;
     state: ScreenState;
+    holdProgress: number;
+    zoneRadius: number;
+    pipelineHp: number;
+    pipelineMaxHp: number;
+    pipelineX: number;
+    pipelineZ: number;
+    miniCount: number;
+    artifacts: { x: number; z: number; collected: boolean }[];
+    artifactsCollected: number;
+    meshCount: number;
+    pickupCount: number;
+    score: number;
+    hp: number;
+    maxHp: number;
+    hotfix: number;
+    playerX: number;
+    playerZ: number;
   } {
+    let miniCount = 0;
+    for (const e of this.enemies) if (e.isMini) miniCount++;
+    let artifactsCollected = 0;
+    for (const art of this.incidentArtifacts) if (art.collected) artifactsCollected++;
     return {
       phase: this.incidentPhase,
       type: this.incidentType,
@@ -1199,6 +1248,23 @@ export class FridayGame {
       killsInWave: this.killsInWave,
       waveQuota: this.waveQuota,
       state: this._state,
+      holdProgress: this.incidentHoldProgress,
+      zoneRadius: SERVICE_ZONE_RADIUS,
+      pipelineHp: this.pipelineHp,
+      pipelineMaxHp: this.pipelineMaxHp,
+      pipelineX: this.incidentSpawnX,
+      pipelineZ: this.incidentSpawnZ,
+      miniCount,
+      artifacts: this.incidentArtifacts.map((art) => ({ x: art.x, z: art.z, collected: art.collected })),
+      artifactsCollected,
+      meshCount: this.countIncidentMeshes(),
+      pickupCount: this.pickups.length,
+      score: this.score,
+      hp: this.hp,
+      maxHp: this.maxHp,
+      hotfix: this.hotfix,
+      playerX: this.px,
+      playerZ: this.pz,
     };
   }
 
@@ -1266,6 +1332,38 @@ export class FridayGame {
 
   debugChampionCount(): number {
     return this.countChampions();
+  }
+
+  debugSetPlayerPos(x: number, z: number): void {
+    this.px = x;
+    this.pz = z;
+    this.prevPx = x;
+    this.prevPz = z;
+    this.pvx = 0;
+    this.pvz = 0;
+    this.playerRig.root.position.set(x, 0, z);
+  }
+
+  debugClearEnemies(): void {
+    while (this.enemies.length) this.releaseEnemyAt(this.enemies.length - 1);
+    for (const p of this.portals) p.active = false;
+  }
+
+  debugSetHotfix(value: number): void {
+    this.hotfix = Math.max(0, Math.min(100, value));
+  }
+
+  debugSetHp(hp: number, maxHp?: number): void {
+    if (maxHp !== undefined) this.maxHp = Math.max(1, maxHp);
+    this.hp = Math.max(0, Math.min(this.maxHp, hp));
+  }
+
+  debugSetMagnet(level: number): void {
+    this.upgrades.magnet = Math.max(0, Math.floor(level));
+  }
+
+  debugLockFire(locked: boolean): void {
+    this.fireCd = locked ? 999 : 0;
   }
 
   // ───────────────────────── State helpers ─────────────────────────
@@ -1988,6 +2086,9 @@ export class FridayGame {
       this.bossFreeze = Math.max(this.bossFreeze, 1.1);
       this.damageBoss(dmg * 1.7, this.bossX, this.bossZ);
     }
+    if (this._state === 'playing' && this.pipelineNodeActive() && Math.hypot(this.incidentSpawnX - this.px, this.incidentSpawnZ - this.pz) <= 14) {
+      this.damagePipelineNode(dmg * 1.15, this.incidentSpawnX, this.incidentSpawnZ);
+    }
     // Convert enemy bullets into score shards!
     for (let i = this.eBullets.length - 1; i >= 0; i--) {
       const b = this.eBullets[i];
@@ -2145,6 +2246,15 @@ export class FridayGame {
         bx = this.bossX;
         bz = this.bossZ;
         isBoss = true;
+        found = true;
+      }
+    }
+    if (this.pipelineNodeActive()) {
+      const d2 = (this.incidentSpawnX - x) * (this.incidentSpawnX - x) + (this.incidentSpawnZ - z) * (this.incidentSpawnZ - z);
+      if (d2 < best) {
+        bx = this.incidentSpawnX;
+        bz = this.incidentSpawnZ;
+        isBoss = false;
         found = true;
       }
     }
@@ -2688,6 +2798,26 @@ export class FridayGame {
           }
         }
       }
+      if (!consumed && this.pipelineNodeActive() && b.uid !== this.pipelineLastBulletUid) {
+        const dx = this.incidentSpawnX - b.x;
+        const dz = this.incidentSpawnZ - b.z;
+        const rr = PIPELINE_NODE_RADIUS + b.radius;
+        if (dx * dx + dz * dz < rr * rr) {
+          this.pipelineLastBulletUid = b.uid;
+          if (b.isRocket) {
+            this.explodeRocket(b);
+            consumed = true;
+          } else if (b.splash > 0) {
+            this.explodeSplash(b);
+            consumed = true;
+          } else {
+            this.damagePipelineNode(b.damage, b.x, b.z);
+            if (!b.fromDrone) this.audio.sfx('hit');
+            if (b.pierce > 0) b.pierce--;
+            else consumed = true;
+          }
+        }
+      }
       if (consumed) this.removeBullet(b, i);
     }
   }
@@ -2708,6 +2838,9 @@ export class FridayGame {
     if (this._state === 'playing' && this.bossActive && Math.hypot(this.bossX - b.x, this.bossZ - b.z) < radius + 2.5) {
       this.damageBoss(b.damage * 0.7, b.x, b.z);
     }
+    if (this._state === 'playing' && this.pipelineNodeActive() && Math.hypot(this.incidentSpawnX - b.x, this.incidentSpawnZ - b.z) < radius + PIPELINE_NODE_RADIUS) {
+      this.damagePipelineNode(b.damage, b.x, b.z);
+    }
   }
 
   private explodeSplash(b: Bullet): void {
@@ -2724,6 +2857,9 @@ export class FridayGame {
     }
     if (this._state === 'playing' && this.bossActive && Math.hypot(this.bossX - b.x, this.bossZ - b.z) < r + 2.5) {
       this.damageBoss(b.damage * 0.8, b.x, b.z);
+    }
+    if (this._state === 'playing' && this.pipelineNodeActive() && Math.hypot(this.incidentSpawnX - b.x, this.incidentSpawnZ - b.z) < r + PIPELINE_NODE_RADIUS) {
+      this.damagePipelineNode(b.damage, b.x, b.z);
     }
   }
 
@@ -2756,6 +2892,8 @@ export class FridayGame {
   }
 
   private resetIncidentRunState(): void {
+    this.clearIncidentVisuals();
+    this.resetIncidentMechanicState();
     this.incidentPhase = 'idle';
     this.incidentType = null;
     this.incidentTimer = 0;
@@ -2768,9 +2906,12 @@ export class FridayGame {
     this.bonusUpgradePick = false;
     this.pendingElitePenalty = false;
     this.elitePenaltyAppliedThisWave = false;
+    this.lastNormalIncidentType = null;
   }
 
   private beginWaveIncident(): void {
+    this.clearIncidentVisuals();
+    this.resetIncidentMechanicState();
     this.incidentPhase = 'idle';
     this.incidentType = null;
     this.incidentTimer = 0;
@@ -2781,11 +2922,15 @@ export class FridayGame {
     this.bonusUpgradePick = false;
     this.elitePenaltyAppliedThisWave = false;
     if (shouldScheduleIncident(this.wave)) {
-      this.scheduleIncident(pickIncidentType(this.rand));
+      const type = pickIncidentType(this.rand, this.lastNormalIncidentType);
+      this.scheduleIncident(type);
+      this.lastNormalIncidentType = type;
     }
   }
 
   private scheduleIncident(type: IncidentType): void {
+    this.clearIncidentVisuals();
+    this.resetIncidentMechanicState();
     this.incidentType = type;
     this.incidentPhase = 'scheduled';
     this.incidentDelay = pickIncidentDelay(this.rand);
@@ -2795,19 +2940,44 @@ export class FridayGame {
   }
 
   private activateIncident(): void {
-    if (!this.incidentType) this.incidentType = pickIncidentType(this.rand);
+    if (!this.incidentType) this.incidentType = pickIncidentType(this.rand, this.lastNormalIncidentType);
     const point = pickIncidentSpawnPoint(this.rand, this.vents);
     this.incidentSpawnX = point.x;
     this.incidentSpawnZ = point.z;
     this.incidentPhase = 'active';
     this.incidentTimer = incidentTimerFor(this.incidentType);
+    this.resetIncidentMechanicState();
+    if (this.incidentType === 'pipeline') {
+      this.pipelineMaxHp = pipelineNodeMaxHp(this.wave, DIFFICULTIES[this.difficulty].hpMul);
+      this.pipelineHp = this.pipelineMaxHp;
+      this.pipelineSpawnCd = PIPELINE_SPAWN_INTERVAL;
+      this.pipelineLastBulletUid = 0;
+    } else if (this.incidentType === 'deploy') {
+      const spots = pickDeployArtifactPoints(this.rand, this.vents);
+      this.incidentArtifacts = spots.map((spot) => ({ x: spot.x, z: spot.z, collected: false }));
+      if (spots[0]) {
+        this.incidentSpawnX = spots[0].x;
+        this.incidentSpawnZ = spots[0].z;
+      }
+    }
+    this.spawnIncidentVisuals();
   }
 
   private completeIncident(): void {
     if (this.incidentPhase !== 'active') return;
+    const type = this.incidentType;
+    const rewardX = type === 'deploy' ? this.px : this.incidentSpawnX;
+    const rewardZ = type === 'deploy' ? this.pz : this.incidentSpawnZ;
     this.incidentPhase = 'completed';
     this.incidentTimer = 0;
-    if (this.incidentType === 'service') this.bonusUpgradeQueued = true;
+    if (type === 'service') this.bonusUpgradeQueued = true;
+    if (type === 'pipeline') this.hotfix = 100;
+    if (type === 'deploy') {
+      this.hp = Math.min(this.maxHp, this.hp + DEPLOY_HEAL);
+      this.hotfix = Math.min(100, this.hotfix + DEPLOY_HOTFIX);
+    }
+    this.spawnIncidentTokens(rewardX, rewardZ);
+    this.clearIncidentVisuals();
   }
 
   private failIncident(): void {
@@ -2815,6 +2985,7 @@ export class FridayGame {
     this.incidentPhase = 'failed';
     this.incidentTimer = 0;
     this.pendingElitePenalty = true;
+    this.clearIncidentVisuals();
   }
 
   private resolveIncidentOnWaveClear(): void {
@@ -2824,6 +2995,10 @@ export class FridayGame {
       this.incidentType = null;
       this.incidentDelay = 0;
       this.incidentTimer = 0;
+      this.clearIncidentVisuals();
+      this.resetIncidentMechanicState();
+    } else {
+      this.clearIncidentVisuals();
     }
   }
 
@@ -2860,7 +3035,228 @@ export class FridayGame {
 
     if (this.incidentPhase !== 'active') return;
     this.incidentTimer = Math.max(0, this.incidentTimer - dt);
+    this.updateActiveIncidentObjective(dt);
+    if (this.incidentPhase !== 'active') return;
     if (this.incidentTimer <= 0) this.failIncident();
+  }
+
+  private pipelineNodeActive(): boolean {
+    return this.incidentPhase === 'active' && this.incidentType === 'pipeline' && this.pipelineHp > 0;
+  }
+
+  private resetIncidentMechanicState(): void {
+    this.incidentHoldProgress = 0;
+    this.pipelineHp = 0;
+    this.pipelineMaxHp = 0;
+    this.pipelineSpawnCd = 0;
+    this.pipelineLastBulletUid = 0;
+    this.pipelineHitFlash = 0;
+    this.incidentArtifacts = [];
+  }
+
+  private updateActiveIncidentObjective(dt: number): void {
+    if (this.incidentType === 'service') {
+      const inside = Math.hypot(this.px - this.incidentSpawnX, this.pz - this.incidentSpawnZ) <= SERVICE_ZONE_RADIUS;
+      if (inside) this.incidentHoldProgress = Math.min(SERVICE_HOLD_DURATION, this.incidentHoldProgress + dt);
+      if (this.incidentHoldProgress >= SERVICE_HOLD_DURATION) this.completeIncident();
+      return;
+    }
+
+    if (this.incidentType === 'pipeline') {
+      this.pipelineHitFlash = Math.max(0, this.pipelineHitFlash - dt);
+      this.pipelineSpawnCd -= dt;
+      if (this.pipelineSpawnCd <= 0) {
+        this.pipelineSpawnCd += PIPELINE_SPAWN_INTERVAL;
+        const count = PIPELINE_MINI_MIN + (this.rand() < 0.5 ? 0 : PIPELINE_MINI_MAX - PIPELINE_MINI_MIN);
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + this.rand() * 0.6;
+          this.spawnEnemy(0, this.incidentSpawnX + Math.sin(a) * 2.1, this.incidentSpawnZ + Math.cos(a) * 2.1, true);
+        }
+      }
+      return;
+    }
+
+    if (this.incidentType === 'deploy') {
+      for (let i = 0; i < this.incidentArtifacts.length; i++) {
+        const art = this.incidentArtifacts[i];
+        if (art.collected) continue;
+        if (Math.hypot(this.px - art.x, this.pz - art.z) <= DEPLOY_COLLECT_RADIUS) {
+          art.collected = true;
+          this.spawnBurst(art.x, 1.2, art.z, 14, COLORS.cyan, 9);
+          const mesh = this.deployArtifactMeshes[i];
+          if (mesh) this.removeIncidentObject(mesh);
+        }
+      }
+      if (this.incidentArtifacts.length > 0 && this.incidentArtifacts.every((art) => art.collected)) {
+        this.completeIncident();
+      }
+    }
+  }
+
+  private damagePipelineNode(amount: number, hitX: number, hitZ: number): void {
+    if (!this.pipelineNodeActive()) return;
+    this.pipelineHp -= amount;
+    this.pipelineHitFlash = 0.1;
+    this.spawnBurst(hitX, 1.6, hitZ, 4, COLORS.cyan, 7);
+    if (this.pipelineHp <= 0) {
+      this.pipelineHp = 0;
+      this.completeIncident();
+    }
+  }
+
+  private spawnIncidentTokens(x: number, z: number): void {
+    for (let i = 0; i < INCIDENT_TOKEN_BURST; i++) {
+      const a = (i / INCIDENT_TOKEN_BURST) * Math.PI * 2;
+      this.spawnPickup(0, x + Math.sin(a) * 1.6, z + Math.cos(a) * 1.6, INCIDENT_TOKEN_VALUE);
+    }
+    this.spawnBurst(x, 1.3, z, 22, COLORS.yellow, 11);
+  }
+
+  private countIncidentMeshes(): number {
+    let n = 0;
+    this.scene.traverse((obj) => {
+      if (obj.userData?.incident) n++;
+    });
+    return n;
+  }
+
+  private tagIncidentObject(obj: THREE.Object3D): void {
+    obj.userData.incident = true;
+    obj.traverse((child) => {
+      child.userData.incident = true;
+    });
+    this.scene.add(obj);
+    this.incidentMeshes.push(obj);
+  }
+
+  private disposeObject3D(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.geometry?.dispose();
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) mat?.dispose();
+    });
+  }
+
+  private removeIncidentObject(obj: THREE.Object3D): void {
+    this.scene.remove(obj);
+    this.disposeObject3D(obj);
+    this.incidentMeshes = this.incidentMeshes.filter((item) => item !== obj);
+    this.deployArtifactMeshes = this.deployArtifactMeshes.filter((item) => item !== obj);
+    if (this.serviceFillMesh === obj) this.serviceFillMesh = null;
+    if (this.pipelineNodeMesh === obj) this.pipelineNodeMesh = null;
+  }
+
+  private clearIncidentVisuals(): void {
+    for (const obj of this.incidentMeshes) {
+      this.scene.remove(obj);
+      this.disposeObject3D(obj);
+    }
+    this.incidentMeshes = [];
+    this.serviceFillMesh = null;
+    this.pipelineNodeMesh = null;
+    this.deployArtifactMeshes = [];
+  }
+
+  private spawnIncidentVisuals(): void {
+    this.clearIncidentVisuals();
+    if (this.incidentType === 'service') {
+      const discGeo = new THREE.CircleGeometry(SERVICE_ZONE_RADIUS, 48);
+      discGeo.rotateX(-Math.PI / 2);
+      const disc = new THREE.Mesh(
+        discGeo,
+        new THREE.MeshBasicMaterial({ color: COLORS.cyan, transparent: true, opacity: 0.2, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      disc.position.set(this.incidentSpawnX, 0.06, this.incidentSpawnZ);
+      this.tagIncidentObject(disc);
+
+      const ringGeo = new THREE.RingGeometry(SERVICE_ZONE_RADIUS * 0.92, SERVICE_ZONE_RADIUS, 48);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({ color: COLORS.yellow, transparent: true, opacity: 0.92, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      ring.position.set(this.incidentSpawnX, 0.08, this.incidentSpawnZ);
+      this.tagIncidentObject(ring);
+
+      const fillGeo = new THREE.CircleGeometry(1, 40);
+      fillGeo.rotateX(-Math.PI / 2);
+      const fill = new THREE.Mesh(
+        fillGeo,
+        new THREE.MeshBasicMaterial({ color: COLORS.cyan, transparent: true, opacity: 0.38, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      fill.position.set(this.incidentSpawnX, 0.09, this.incidentSpawnZ);
+      fill.scale.setScalar(0.35);
+      this.serviceFillMesh = fill;
+      this.tagIncidentObject(fill);
+      return;
+    }
+
+    if (this.incidentType === 'pipeline') {
+      const node = new THREE.Mesh(
+        buildPipelineNodeGeometry(),
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.28, emissive: COLORS.cyan, emissiveIntensity: 0.55 }),
+      );
+      node.position.set(this.incidentSpawnX, 0, this.incidentSpawnZ);
+      node.scale.setScalar(1.18);
+      this.pipelineNodeMesh = node;
+      this.tagIncidentObject(node);
+
+      const ringGeo = new THREE.RingGeometry(1.55, 2.05, 36);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({ color: COLORS.yellow, transparent: true, opacity: 0.88, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      ring.position.set(this.incidentSpawnX, 0.07, this.incidentSpawnZ);
+      this.tagIncidentObject(ring);
+      return;
+    }
+
+    if (this.incidentType === 'deploy') {
+      const geo = buildDeployArtifactGeometry();
+      for (const art of this.incidentArtifacts) {
+        const mesh = new THREE.Mesh(
+          geo.clone(),
+          new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.22, emissive: COLORS.yellow, emissiveIntensity: 0.7 }),
+        );
+        mesh.position.set(art.x, 0, art.z);
+        mesh.scale.setScalar(1.25);
+        this.deployArtifactMeshes.push(mesh);
+        this.tagIncidentObject(mesh);
+
+        const ringGeo = new THREE.RingGeometry(0.85, 1.2, 28);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ring = new THREE.Mesh(
+          ringGeo,
+          new THREE.MeshBasicMaterial({ color: COLORS.cyan, transparent: true, opacity: 0.86, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+        );
+        ring.position.set(art.x, 0.07, art.z);
+        this.tagIncidentObject(ring);
+      }
+      geo.dispose();
+    }
+  }
+
+  private syncIncidentVisuals(t: number): void {
+    if (this.incidentPhase !== 'active') return;
+    if (this.incidentType === 'service' && this.serviceFillMesh) {
+      const pct = Math.max(0.12, this.incidentHoldProgress / SERVICE_HOLD_DURATION);
+      this.serviceFillMesh.scale.setScalar(SERVICE_ZONE_RADIUS * pct);
+      this.serviceFillMesh.rotation.y = t * 0.6;
+    }
+    if (this.pipelineNodeMesh) {
+      this.pipelineNodeMesh.position.y = Math.sin(t * 3.2) * 0.08;
+      this.pipelineNodeMesh.rotation.y = t * 0.55;
+      const mat = this.pipelineNodeMesh.material as THREE.MeshStandardMaterial;
+      mat.emissiveIntensity = this.pipelineHitFlash > 0 ? 1.6 : 0.55 + Math.sin(t * 5) * 0.12;
+    }
+    for (let i = 0; i < this.deployArtifactMeshes.length; i++) {
+      const mesh = this.deployArtifactMeshes[i];
+      if (!mesh.parent) continue;
+      mesh.position.y = 0.18 + Math.sin(t * 3.4 + i) * 0.12;
+      mesh.rotation.y = t * 1.4 + i;
+    }
   }
 
   private spawnThermalVent(x: number, z: number): void {
@@ -3762,6 +4158,8 @@ export class FridayGame {
     this.ventJetMesh.instanceMatrix.needsUpdate = true;
     if (this.ventJetMesh.instanceColor) this.ventJetMesh.instanceColor.needsUpdate = true;
 
+    this.syncIncidentVisuals(t);
+
     // Camera choreography
     const aspect = this.camera.aspect;
     let camX: number;
@@ -3850,6 +4248,23 @@ export class FridayGame {
         ctx.strokeText(txt, sx, sy);
         ctx.fillStyle = '#ff4b63';
         ctx.fillText(txt, sx, sy);
+      }
+      if (this.pipelineNodeActive()) {
+        this.tmpVec.set(this.incidentSpawnX, 3.35, this.incidentSpawnZ).project(this.camera);
+        if (this.tmpVec.z >= -1 && this.tmpVec.z <= 1) {
+          const sx = (this.tmpVec.x * 0.5 + 0.5) * w;
+          const sy = (-this.tmpVec.y * 0.5 + 0.5) * h;
+          const barW = 54;
+          const barH = 7;
+          const pct = this.pipelineMaxHp > 0 ? Math.max(0, Math.min(1, this.pipelineHp / this.pipelineMaxHp)) : 0;
+          ctx.globalAlpha = 0.95;
+          ctx.fillStyle = 'rgba(6, 14, 24, 0.82)';
+          ctx.fillRect(sx - barW / 2 - 1, sy - barH / 2 - 1, barW + 2, barH + 2);
+          ctx.fillStyle = '#1b3344';
+          ctx.fillRect(sx - barW / 2, sy - barH / 2, barW, barH);
+          ctx.fillStyle = pct > 0.35 ? '#33e6dc' : '#ffd43b';
+          ctx.fillRect(sx - barW / 2, sy - barH / 2, barW * pct, barH);
+        }
       }
     }
     ctx.globalAlpha = 1;
