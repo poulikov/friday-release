@@ -207,21 +207,23 @@ export function pickDeployArtifactPoints(
       }
     }
     if (!chosen) {
-      let best: IncidentSpawnPoint = { x: 0, z: radius };
+      let best: IncidentSpawnPoint | null = null;
       let bestScore = -Infinity;
-      for (let i = 0; i < 36; i++) {
-        const angle = (i / 36) * Math.PI * 2 + n * 0.7;
-        const dist = Math.min(radius, 10 + (n % 3) * 2.5);
-        const candidate = clampToSpawnRadius(Math.sin(angle) * dist, Math.cos(angle) * dist, radius);
-        if (incidentOverlapsVent(candidate.x, candidate.z, vents, clearance)) continue;
-        let nearest = Infinity;
-        for (const other of points) nearest = Math.min(nearest, Math.hypot(candidate.x - other.x, candidate.z - other.z));
-        if (nearest > bestScore) {
-          bestScore = nearest;
-          best = candidate;
+      for (let ring = 0; ring < 3; ring++) {
+        const dist = Math.min(radius, 9 + ring * 3 + (n % 2) * 1.5);
+        for (let i = 0; i < 36; i++) {
+          const angle = (i / 36) * Math.PI * 2 + n * 0.7;
+          const candidate = clampToSpawnRadius(Math.sin(angle) * dist, Math.cos(angle) * dist, radius);
+          if (incidentOverlapsVent(candidate.x, candidate.z, vents, clearance)) continue;
+          let nearest = points.length === 0 ? minGap : Infinity;
+          for (const other of points) nearest = Math.min(nearest, Math.hypot(candidate.x - other.x, candidate.z - other.z));
+          if (nearest > bestScore) {
+            bestScore = nearest;
+            best = candidate;
+          }
         }
       }
-      chosen = best;
+      chosen = best ?? pickIncidentSpawnPoint(rand, vents, clearance, radius);
     }
     points.push(chosen);
   }

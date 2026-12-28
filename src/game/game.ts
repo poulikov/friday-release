@@ -558,7 +558,9 @@ export class FridayGame {
   private incidentMeshes: THREE.Object3D[] = [];
   private serviceFillMesh: THREE.Mesh | null = null;
   private pipelineNodeMesh: THREE.Mesh | null = null;
-  private deployArtifactMeshes: THREE.Mesh[] = [];
+  private deployArtifactMeshes: (THREE.Mesh | null)[] = [];
+  private deployArtifactRings: (THREE.Mesh | null)[] = [];
+  private pipelineHitUids = new Set<number>();
   private pendingBombBlasts: PendingBombBlast[] = [];
   private pendingBanners: { title: string; sub: string; tone: 'lime' | 'coral' | 'cyan' }[] = [];
   private onBeforeUnload = () => { this.career.save(); };
@@ -2798,11 +2800,12 @@ export class FridayGame {
           }
         }
       }
-      if (!consumed && this.pipelineNodeActive() && b.uid !== this.pipelineLastBulletUid) {
+      if (!consumed && this.pipelineNodeActive() && !this.pipelineHitUids.has(b.uid)) {
         const dx = this.incidentSpawnX - b.x;
         const dz = this.incidentSpawnZ - b.z;
         const rr = PIPELINE_NODE_RADIUS + b.radius;
         if (dx * dx + dz * dz < rr * rr) {
+          this.pipelineHitUids.add(b.uid);
           this.pipelineLastBulletUid = b.uid;
           if (b.isRocket) {
             this.explodeRocket(b);
@@ -2952,6 +2955,7 @@ export class FridayGame {
       this.pipelineHp = this.pipelineMaxHp;
       this.pipelineSpawnCd = PIPELINE_SPAWN_INTERVAL;
       this.pipelineLastBulletUid = 0;
+      this.pipelineHitUids.clear();
     } else if (this.incidentType === 'deploy') {
       const spots = pickDeployArtifactPoints(this.rand, this.vents);
       this.incidentArtifacts = spots.map((spot) => ({ x: spot.x, z: spot.z, collected: false }));
@@ -3050,6 +3054,7 @@ export class FridayGame {
     this.pipelineMaxHp = 0;
     this.pipelineSpawnCd = 0;
     this.pipelineLastBulletUid = 0;
+    this.pipelineHitUids.clear();
     this.pipelineHitFlash = 0;
     this.incidentArtifacts = [];
   }
@@ -3083,8 +3088,7 @@ export class FridayGame {
         if (Math.hypot(this.px - art.x, this.pz - art.z) <= DEPLOY_COLLECT_RADIUS) {
           art.collected = true;
           this.spawnBurst(art.x, 1.2, art.z, 14, COLORS.cyan, 9);
-          const mesh = this.deployArtifactMeshes[i];
-          if (mesh) this.removeIncidentObject(mesh);
+          this.removeDeployArtifactVisual(i);
         }
       }
       if (this.incidentArtifacts.length > 0 && this.incidentArtifacts.every((art) => art.collected)) {
@@ -3142,9 +3146,21 @@ export class FridayGame {
     this.scene.remove(obj);
     this.disposeObject3D(obj);
     this.incidentMeshes = this.incidentMeshes.filter((item) => item !== obj);
-    this.deployArtifactMeshes = this.deployArtifactMeshes.filter((item) => item !== obj);
     if (this.serviceFillMesh === obj) this.serviceFillMesh = null;
     if (this.pipelineNodeMesh === obj) this.pipelineNodeMesh = null;
+  }
+
+  private removeDeployArtifactVisual(index: number): void {
+    const mesh = this.deployArtifactMeshes[index];
+    if (mesh) {
+      this.removeIncidentObject(mesh);
+      this.deployArtifactMeshes[index] = null;
+    }
+    const ring = this.deployArtifactRings[index];
+    if (ring) {
+      this.removeIncidentObject(ring);
+      this.deployArtifactRings[index] = null;
+    }
   }
 
   private clearIncidentVisuals(): void {
@@ -3156,6 +3172,7 @@ export class FridayGame {
     this.serviceFillMesh = null;
     this.pipelineNodeMesh = null;
     this.deployArtifactMeshes = [];
+    this.deployArtifactRings = [];
   }
 
   private spawnIncidentVisuals(): void {
@@ -3232,6 +3249,7 @@ export class FridayGame {
           new THREE.MeshBasicMaterial({ color: COLORS.cyan, transparent: true, opacity: 0.86, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
         );
         ring.position.set(art.x, 0.07, art.z);
+        this.deployArtifactRings.push(ring);
         this.tagIncidentObject(ring);
       }
       geo.dispose();
@@ -3253,7 +3271,7 @@ export class FridayGame {
     }
     for (let i = 0; i < this.deployArtifactMeshes.length; i++) {
       const mesh = this.deployArtifactMeshes[i];
-      if (!mesh.parent) continue;
+      if (!mesh?.parent) continue;
       mesh.position.y = 0.18 + Math.sin(t * 3.4 + i) * 0.12;
       mesh.rotation.y = t * 1.4 + i;
     }

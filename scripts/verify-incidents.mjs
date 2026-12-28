@@ -21,7 +21,17 @@ if (!existsSync(join(DIST, "index.html"))) {
   process.exit(1);
 }
 
-const ARTIFACTS = "/opt/cursor/artifacts";
+async function resolveShotDir() {
+  const preferred = "/opt/cursor/artifacts";
+  try {
+    await mkdir(preferred, { recursive: true });
+    return preferred;
+  } catch {
+    const fallback = join(ROOT, "verification-shots");
+    await mkdir(fallback, { recursive: true });
+    return fallback;
+  }
+}
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json", ".wasm": "application/wasm" };
 const server = createServer(async (req, res) => {
   try {
@@ -127,9 +137,9 @@ async function parkAwayFromIncident() {
 }
 
 async function captureShot(name) {
-  await mkdir(ARTIFACTS, { recursive: true });
+  const dir = await resolveShotDir();
   await page.waitForTimeout(180);
-  await page.screenshot({ path: join(ARTIFACTS, name), type: "png" });
+  await page.screenshot({ path: join(dir, name), type: "png" });
 }
 
 function meshCount(snap) {
@@ -423,7 +433,7 @@ await debug.lockFire(true);
 snap = await debug.incident();
 assert(snap.hotfix >= 99.9, `pipeline success should set hotfix to 100%, got ${snap.hotfix}`);
 assert((snap.pickupCount ?? 0) > pickupsBeforePipe || (snap.score ?? 0) > scoreBeforePipe, "pipeline success should award token shards");
-assert(snap.killsInWave === killsBeforePipe || snap.killsInWave >= killsBeforePipe, "destroying the node is independent of wave quota");
+assert(snap.state === "playing" && snap.killsInWave < snap.waveQuota, `destroying the pipeline node must not clear the wave by itself, kills=${snap.killsInWave}/${snap.waveQuota}`);
 assert(meshCount(snap) === 0, "destroyed pipeline node meshes should be cleaned up");
 
 await debug.jump(2);

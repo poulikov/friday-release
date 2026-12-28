@@ -697,7 +697,9 @@ export function buildPipelineNodeGeometry(): THREE.BufferGeometry {
   parts.push(part(new THREE.BoxGeometry(0.22, 0.85, 0.22), 0x33e6dc, -0.95, 1.2, 0));
   parts.push(part(new THREE.SphereGeometry(0.16, 8, 6), 0xffa928, 0.95, 1.68, 0));
   parts.push(part(new THREE.SphereGeometry(0.16, 8, 6), 0xffa928, -0.95, 1.68, 0));
-  return merged(parts);
+  const geo = merged(parts);
+  for (const p of parts) p.dispose();
+  return geo;
 }
 
 /** Paused-deploy artifact: floating amber crystal with a cyan halo. */
@@ -707,7 +709,9 @@ export function buildDeployArtifactGeometry(): THREE.BufferGeometry {
   parts.push(part(new THREE.OctahedronGeometry(0.34, 0), 0x33e6dc, 0, 1.15, 0, 0, Math.PI / 4, 0));
   parts.push(part(new THREE.TorusGeometry(0.78, 0.07, 6, 16), 0x33e6dc, 0, 1.15, 0, Math.PI / 2, 0, 0));
   parts.push(part(new THREE.CylinderGeometry(0.18, 0.28, 0.22, 8), 0xffa928, 0, 0.18, 0));
-  return merged(parts);
+  const geo = merged(parts);
+  for (const p of parts) p.dispose();
+  return geo;
 }
 
 /** Fork-bomb: ticking bomb sphere with hazard band, red detonator and fuse. */
