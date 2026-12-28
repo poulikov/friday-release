@@ -1,3 +1,6 @@
+import type { WeaponId } from './career';
+import type { UpgradeKey } from './config';
+import type { EvolutionId } from './evolutions';
 import { FridayGame } from './game';
 
 declare global {
@@ -52,6 +55,12 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     setHotfix: (value: number) => current?.debugSetHotfix(value),
     setHp: (hp: number, maxHp?: number) => current?.debugSetHp(hp, maxHp),
     setMagnet: (level: number) => current?.debugSetMagnet(level),
+    setUpgradeLevel: (key: UpgradeKey, level: number) => current?.debugSetUpgradeLevel(key, level),
+    applyUpgrade: (key: UpgradeKey) => current?.debugApplyUpgrade(key),
+    unlockEvolution: (id: EvolutionId) => current?.debugUnlockEvolution(id),
+    evolutions: () => current?.debugEvolutionSnapshot(),
+    equipWeapon: (id: WeaponId) => current?.equipWeapon(id),
+    continueEndless: () => current?.continueEndless(),
     lockFire: (locked: boolean) => current?.debugLockFire(locked),
     hotfix: () => {
       const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
