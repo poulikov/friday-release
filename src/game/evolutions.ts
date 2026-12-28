@@ -1,6 +1,6 @@
 /**
- * Shared evolution registry for «Стек релиза» (#24 / #36 / #37).
- * HUD hints, banners, and audio land in later issues.
+ * Shared evolution registry for «Стек релиза» (#24 / #36 / #37 / #38).
+ * HUD hints read this registry; combat effects stay in game.ts.
  */
 
 import { type WeaponId } from './career';
