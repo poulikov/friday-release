@@ -58,6 +58,9 @@ jobs:
       - name: Verify deals
         run: npm run verify-deals
 
+      - name: Verify stages
+        run: npm run verify-stages
+
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
