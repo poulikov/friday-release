@@ -512,6 +512,13 @@ button.bar-block {
   margin-top: 6px;
 }
 
+.score-kicker {
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .score-number {
   font: 800 24px var(--font-display);
   color: var(--cream);
@@ -521,6 +528,26 @@ button.bar-block {
 .score-sub {
   font: 700 11px var(--font-mono);
   color: var(--muted);
+}
+
+.hud-token-wallet {
+  margin-top: 6px;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(255, 212, 59, 0.12);
+  border: 1px solid rgba(255, 212, 59, 0.42);
+  color: var(--yellow);
+  font: 700 11px var(--font-mono);
+}
+
+.hud-token-wallet strong {
+  color: var(--cream);
+  font-size: 13px;
 }
 
 .combo-badge {
@@ -722,6 +749,62 @@ button.bar-block {
 
 .hud-evolution.below-incident {
   top: calc(var(--safe-top) + 156px);
+}
+
+.hud-deals {
+  position: absolute;
+  top: calc(var(--safe-top) + 172px);
+  left: var(--safe-left);
+  z-index: 21;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  max-width: min(280px, 46vw);
+  padding: 6px 8px 7px;
+  border-radius: 10px;
+  background: rgba(8, 18, 31, 0.84);
+  border: 1px solid rgba(255, 75, 99, 0.42);
+  pointer-events: none;
+}
+
+.hud-deals-kicker {
+  width: 100%;
+  font: 700 9px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--coral);
+}
+
+.hud-deal-chip,
+.hud-payback {
+  font: 700 10px var(--font-body);
+  line-height: 1.25;
+  padding: 3px 7px;
+  border-radius: 99px;
+  background: rgba(255, 75, 99, 0.14);
+  border: 1px solid rgba(255, 75, 99, 0.38);
+  color: var(--cream);
+}
+
+.hud-payback {
+  background: rgba(255, 169, 40, 0.16);
+  border-color: rgba(255, 169, 40, 0.5);
+  color: var(--orange);
+}
+
+.hud-payback.active {
+  background: rgba(255, 75, 99, 0.28);
+  border-color: var(--coral);
+  color: #ffd5db;
+}
+
+.hud-deals.below-boss {
+  top: calc(var(--safe-top) + 202px);
+}
+
+.hud-deals.below-incident {
+  top: calc(var(--safe-top) + 210px);
 }
 
 .wave-banner-title {
@@ -1179,6 +1262,198 @@ button.bar-block {
   color: var(--lime);
 }
 
+.upgrade-card.deal-card {
+  border: 1px dashed rgba(255, 75, 99, 0.72);
+  border-top: 4px solid var(--coral);
+  background: linear-gradient(165deg, rgba(62, 18, 28, 0.96), rgba(16, 10, 16, 0.96));
+  color: var(--coral);
+  box-shadow: 0 0 0 1px rgba(255, 75, 99, 0.18), 0 16px 32px rgba(0, 0, 0, 0.28);
+}
+
+.upgrade-card.deal-card:hover {
+  border-color: var(--coral);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45), 0 0 24px rgba(255, 75, 99, 0.22);
+}
+
+.deal-icon {
+  color: var(--coral);
+  background: rgba(255, 75, 99, 0.14);
+}
+
+.deal-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: rgba(255, 75, 99, 0.18);
+  border: 1px solid rgba(255, 75, 99, 0.5);
+  color: #ffd5db;
+  letter-spacing: 0.06em;
+}
+
+.deal-benefit,
+.deal-cost {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.deal-benefit span,
+.deal-cost span {
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.deal-benefit span {
+  color: var(--lime);
+}
+
+.deal-benefit strong {
+  font: 700 13px var(--font-body);
+  color: var(--lime);
+}
+
+.deal-cost {
+  margin-top: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 75, 99, 0.16);
+  border: 1px solid rgba(255, 75, 99, 0.55);
+}
+
+.deal-cost span {
+  color: #ffb3bd;
+}
+
+.deal-cost strong {
+  font: 700 13px var(--font-body);
+  color: #ffd5db;
+  line-height: 1.3;
+}
+
+.deal-payback {
+  font: 700 12px var(--font-body);
+  color: var(--orange);
+}
+
+.upgrade-reroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 420px);
+}
+
+.reroll-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 212, 59, 0.5);
+  background: rgba(255, 212, 59, 0.14);
+  color: var(--cream);
+  font: 800 15px var(--font-display);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.reroll-btn strong {
+  font: 800 14px var(--font-mono);
+  color: var(--yellow);
+}
+
+.reroll-btn:hover:not(:disabled) {
+  background: rgba(255, 212, 59, 0.24);
+  border-color: var(--yellow);
+}
+
+.reroll-btn:disabled,
+.reroll-btn.deficit {
+  cursor: not-allowed;
+  opacity: 0.78;
+  border-color: rgba(255, 75, 99, 0.55);
+  background: rgba(255, 75, 99, 0.12);
+  color: #ffb3bd;
+}
+
+.reroll-btn:disabled strong,
+.reroll-btn.deficit strong {
+  color: var(--coral);
+}
+
+.reroll-wallet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font: 700 12px var(--font-mono);
+  color: var(--yellow);
+}
+
+.reroll-wallet strong {
+  color: var(--cream);
+}
+
+.reroll-wallet.deficit,
+.reroll-wallet em {
+  color: var(--coral);
+  font-style: normal;
+}
+
+.pause-deals {
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 75, 99, 0.08);
+  border: 1px solid rgba(255, 75, 99, 0.32);
+  text-align: left;
+}
+
+.pause-deals-title {
+  font: 700 11px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--coral);
+  margin-bottom: 8px;
+}
+
+.pause-deal {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pause-deal:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.pause-deal strong {
+  font: 700 13px var(--font-body);
+  color: var(--cream);
+}
+
+.pause-deal-benefit {
+  font-size: 12px;
+  color: var(--lime);
+}
+
+.pause-deal-cost,
+.pause-deal-payback {
+  font-size: 12px;
+  color: #ffb3bd;
+}
+
+.pause-deal-payback {
+  color: var(--orange);
+}
+
 /* End screens */
 .record-ribbon {
   display: inline-flex;
@@ -1527,12 +1802,26 @@ button.bar-block {
     grid-area: score;
   }
 
+  .score-kicker {
+    font-size: 9px;
+  }
+
   .score-number {
     font-size: 18px;
   }
 
   .score-sub {
     font-size: 9px;
+  }
+
+  .hud-token-wallet {
+    margin-top: 4px;
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+
+  .hud-token-wallet strong {
+    font-size: 11px;
   }
 
   .hud-icon-row .icon-btn {
@@ -1629,6 +1918,27 @@ button.bar-block {
     top: calc(var(--safe-top) + 204px);
   }
 
+  .hud-deals {
+    top: calc(var(--safe-top) + 204px);
+    max-width: min(210px, 52vw);
+    padding: 5px 7px 6px;
+  }
+
+  .hud-deals.below-boss {
+    top: calc(var(--safe-top) + 222px);
+  }
+
+  .hud-deals.below-incident,
+  .hud-deals.below-incident.below-boss {
+    top: calc(var(--safe-top) + 258px);
+  }
+
+  .hud-deal-chip,
+  .hud-payback {
+    font-size: 9px;
+    padding: 2px 6px;
+  }
+
   .hud-evolution-kicker {
     font-size: 9px;
   }
@@ -1648,8 +1958,10 @@ button.bar-block {
 
   .upgrade-backdrop {
     justify-content: flex-start;
-    padding-top: calc(var(--safe-top) + 48px);
-    gap: 14px;
+    padding-top: calc(var(--safe-top) + 16px);
+    padding-bottom: calc(var(--safe-bottom) + 12px);
+    gap: 10px;
+    overflow-x: hidden;
   }
 
   .upgrade-header h2 {
@@ -1719,6 +2031,41 @@ button.bar-block {
 
   .card-evo-hint span {
     font-size: 10px;
+  }
+
+  .upgrade-card.deal-card .card-top-row {
+    grid-row: span 6;
+  }
+
+  .deal-benefit,
+  .deal-cost,
+  .deal-payback {
+    grid-column: 2;
+  }
+
+  .deal-cost {
+    margin-top: 4px;
+    padding: 6px 8px;
+  }
+
+  .deal-benefit strong,
+  .deal-cost strong,
+  .deal-payback {
+    font-size: 11px;
+  }
+
+  .upgrade-reroll {
+    width: 100%;
+    max-width: 440px;
+  }
+
+  .reroll-btn {
+    min-height: 46px;
+    font-size: 13px;
+  }
+
+  .reroll-wallet {
+    font-size: 11px;
   }
 
   .modal-card {

@@ -1188,8 +1188,11 @@ export class FridayGame {
   }
 
   private forecastWaveThreats(w: number): { text: string; fresh: boolean }[] {
+    const dealThreats = this.forecastDealThreats(w);
     if (w % 5 === 0) {
-      return [{ text: w === 5 ? 'БОСС: Легаси-Монолит' : `БОСС: ${w >= 10 ? 'Король Техдолга' : 'Монолит'} + миньоны`, fresh: true }];
+      return dealThreats.concat([
+        { text: w === 5 ? 'БОСС: Легаси-Монолит' : `БОСС: ${w >= 10 ? 'Король Техдолга' : 'Монолит'} + миньоны`, fresh: true },
+      ]);
     }
     const list: { text: string; fresh: boolean }[] = [];
     list.push({ text: 'NullPointer', fresh: false });
@@ -1201,7 +1204,22 @@ export class FridayGame {
     if (w >= 6) list.push({ text: 'Руткиты', fresh: w === 6 });
     if (w >= 7) list.push({ text: 'Форк-бомбы', fresh: w === 7 });
     if (w >= 8) list.push({ text: 'Плотный залп дронов', fresh: false });
-    return list.filter((x) => x.fresh).concat(list.filter((x) => !x.fresh)).slice(0, 5);
+    return dealThreats.concat(list.filter((x) => x.fresh).concat(list.filter((x) => !x.fresh))).slice(0, 6);
+  }
+
+  private forecastDealThreats(w: number): { text: string; fresh: boolean }[] {
+    const threats: { text: string; fresh: boolean }[] = [];
+    if (
+      this.takenDeals.has('prodCredit')
+      && this.prodCreditPaybackAt === w
+      && !this.prodCreditPaybackApplied
+    ) {
+      threats.push({ text: 'Проценты по долгу', fresh: true });
+    }
+    if (this.takenDeals.has('legacyCrutch') && isLegacyCrutchEliteWave(w)) {
+      threats.push({ text: 'Легаси-костыль: +1 элита', fresh: true });
+    }
+    return threats;
   }
 
   // ───────────────────────── Public controls ─────────────────────────
@@ -1416,7 +1434,7 @@ export class FridayGame {
     this.currentChoices = [];
     this.hp = Math.max(UNTESTED_MIN_HP, Math.min(this.maxHp, this.hp + DEAL_PICK_HEAL));
     this.invuln = 1.2;
-    this.audio.sfx('ui');
+    this.audio.sfx(pickedDeal ? 'deal' : 'ui');
 
     if (pickedDeal === 'prodCredit') {
       this.creditUpgradePicksRemaining = PROD_CREDIT_EXTRA_PICKS;
@@ -1469,6 +1487,7 @@ export class FridayGame {
     this.tokensSpent += cost;
     this.upgradeRerolls++;
     this.currentChoices = this.buildUpgradeChoices(this.upgradeScreenOffersDeal);
+    this.audio.sfx('reroll');
     this.emit();
   }
 
@@ -2204,9 +2223,22 @@ export class FridayGame {
   }
 
   private takeDeal(id: DealId): void {
-    if (!getDealById(id) || this.takenDeals.has(id)) return;
+    const deal = getDealById(id);
+    if (!deal || this.takenDeals.has(id)) return;
     this.takenDeals.add(id);
     this.applyDealEffects(id);
+    this.announceDealTaken(deal);
+  }
+
+  private announceDealTaken(deal: DealDefinition): void {
+    const payback = deal.id === 'prodCredit' && this.prodCreditPaybackAt > 0
+      ? ` · Расплата на волне ${this.prodCreditPaybackAt}`
+      : '';
+    this.pendingBanners.push({
+      title: `СДЕЛКА: ${deal.name.toUpperCase()}`,
+      sub: `${deal.benefit} · Цена: ${deal.cost}${payback}`,
+      tone: 'coral',
+    });
   }
 
   private applyDealEffects(id: DealId): void {
@@ -2244,11 +2276,25 @@ export class FridayGame {
   private applyDealWaveStartEffects(): void {
     if (this.takenDeals.has('legacyCrutch') && isLegacyCrutchEliteWave(this.wave)) {
       for (let i = 0; i < LEGACY_CRUTCH_ELITE_COUNT; i++) this.spawnChampionNearPlayer();
+      this.audio.sfx('debt');
+      this.pendingBanners.push({
+        title: 'ЛЕГАСИ-КОСТЫЛЬ',
+        sub: 'На этой волне вышла дополнительная элита',
+        tone: 'coral',
+      });
     }
     if (!this.isProdCreditPaybackWave()) return;
     const extra = isBossWave(this.wave) ? PROD_CREDIT_BOSS_ELITES : PROD_CREDIT_REGULAR_ELITES;
     for (let i = 0; i < extra; i++) this.spawnChampionNearPlayer();
     this.prodCreditPaybackApplied = true;
+    this.audio.sfx('debt');
+    this.pendingBanners.push({
+      title: 'ПРОЦЕНТЫ ПО ДОЛГУ',
+      sub: isBossWave(this.wave)
+        ? 'Босс крепче на 25%, плюс элитный миньон'
+        : 'Квота убийств выше на 30%, плюс две элиты',
+      tone: 'coral',
+    });
   }
 
   private spawnChampionNearPlayer(): void {

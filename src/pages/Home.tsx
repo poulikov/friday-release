@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Coffee,
+  Coins,
   Crosshair,
   Flame,
   Footprints,
@@ -35,6 +36,7 @@ import { getGame, startGame, stopGame } from '@/game/boot';
 import type { HudChoiceCard, HudSnapshot, ScreenState } from '@/game/game';
 import { WEAPONS, weaponUnlockProgress, type WeaponId, type WeaponSpec } from '@/game/career';
 import { DIFFICULTIES, type DifficultyId, type UpgradeSpec } from '@/game/config';
+import { getDealById, prodCreditPaybackWave, type DealId } from '@/game/deals';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -143,6 +145,17 @@ function statCards(snap: HudSnapshot) {
     { label: 'Багов закрыто', value: String(snap.stats.kills), accent: 'orange' },
     { label: 'Макс. комбо', value: String(snap.stats.maxCombo), accent: 'coral' },
   ];
+}
+
+function takenDealViews(ids: DealId[]) {
+  return ids.map((id) => getDealById(id)).filter((deal): deal is NonNullable<typeof deal> => !!deal);
+}
+
+function creditPaybackState(snap: HudSnapshot): { wave: number; active: boolean } | null {
+  const debt = snap.debts.find((item) => item.id === 'prodCredit');
+  if (!debt || debt.paybackWave <= 0) return null;
+  if (snap.wave > debt.paybackWave) return null;
+  return { wave: debt.paybackWave, active: snap.wave === debt.paybackWave };
 }
 
 export default function Home() {
@@ -305,6 +318,9 @@ export default function Home() {
   const hotfixReady = (snap?.hotfix ?? 0) >= 100;
   const dashReady = (snap?.dashPct ?? 0) <= 0.001;
   const career = snap?.career;
+  const takenDeals = snap ? takenDealViews(snap.takenDeals) : [];
+  const payback = snap ? creditPaybackState(snap) : null;
+  const rerollDeficit = snap ? Math.max(0, snap.rerollCost - snap.tokenWallet) : 0;
 
   return (
     <div id="game-root" className={state === 'playing' ? 'is-playing' : ''}>
@@ -450,8 +466,14 @@ export default function Home() {
             </div>
 
             <div className="hud-score-block">
+              <div className="score-kicker">Счёт</div>
               <div className="score-number">{snap.score.toLocaleString('ru-RU')}</div>
               <div className="score-sub">рекорд {snap.bestScore.toLocaleString('ru-RU')}</div>
+              <div className="hud-token-wallet" data-hud-tokens="true" title="Кошелёк токенов забега">
+                <Coins size={13} />
+                <span>Токены</span>
+                <strong>{snap.tokenWallet}</strong>
+              </div>
               <div className="hud-icon-row">
                 <button className="icon-btn" type="button" onClick={() => getGame()?.toggleMute()} title="Звук (M)" aria-label={snap.muted ? 'Включить звук' : 'Выключить звук'}>
                   {snap.muted ? <VolumeX size={19} /> : <Volume2 size={19} />}
@@ -512,6 +534,32 @@ export default function Home() {
             >
               <div className="wave-banner-title">{snap.banner.title}</div>
               <div className="wave-banner-sub">{snap.banner.subtitle}</div>
+            </div>
+          )}
+
+          {(state === 'playing' || state === 'paused') && (takenDeals.length > 0 || payback) && (
+            <div
+              className={`hud-deals${snap.incident ? ' below-incident' : ''}${snap.bossActive ? ' below-boss' : ''}`}
+              data-hud-deals="true"
+            >
+              <span className="hud-deals-kicker">Техдолг</span>
+              {takenDeals.map((deal) => (
+                <span key={deal.id} className="hud-deal-chip" data-hud-deal={deal.id} title={`${deal.benefit}. Цена: ${deal.cost}`}>
+                  {deal.name}
+                </span>
+              ))}
+              {payback && (
+                <span
+                  className={`hud-payback ${payback.active ? 'active' : ''}`}
+                  data-hud-payback="true"
+                  data-payback-wave={payback.wave}
+                  data-payback-active={payback.active ? 'true' : 'false'}
+                >
+                  {payback.active
+                    ? 'Проценты по долгу: сейчас'
+                    : `Проценты по долгу: волна ${payback.wave}`}
+                </span>
+              )}
             </div>
           )}
 
@@ -675,23 +723,36 @@ export default function Home() {
               : snap.upgrades.map((upgrade) => ({ kind: 'upgrade' as const, upgrade }))
             ).map((card: HudChoiceCard, idx) => {
               if (card.kind === 'deal') {
+                const paybackWave = card.deal.id === 'prodCredit' ? prodCreditPaybackWave(snap.wave) : null;
                 return (
                   <button
                     key={`deal-${card.deal.id}-${idx}`}
                     type="button"
-                    className="upgrade-card accent-coral"
+                    className="upgrade-card deal-card"
                     onClick={() => getGame()?.pickUpgrade(idx)}
                     data-deal-id={card.deal.id}
                     data-choice-kind="deal"
+                    data-deal-card="true"
                   >
                     <div className="card-top-row">
-                      <div className="upgrade-icon"><UpgradeIcon name="hammer" /></div>
+                      <div className="upgrade-icon deal-icon"><Hammer size={30} strokeWidth={2.2} /></div>
                       {!isTouch && <kbd className="choice-kbd">{idx + 1}</kbd>}
                     </div>
-                    <div className="card-lvl">СДЕЛКА С ТЕХДОЛГОМ</div>
+                    <div className="card-lvl deal-badge">Сделка с техдолгом</div>
                     <h3>{card.deal.name}</h3>
-                    <div className="card-tag">{card.deal.benefit}</div>
-                    <p>{card.deal.cost}</p>
+                    <div className="deal-benefit" data-deal-benefit="true">
+                      <span>Усиление</span>
+                      <strong>{card.deal.benefit}</strong>
+                    </div>
+                    <div className="deal-cost" data-deal-cost="true">
+                      <span>Цена</span>
+                      <strong>{card.deal.cost}</strong>
+                    </div>
+                    {paybackWave && (
+                      <div className="deal-payback" data-deal-payback="true">
+                        Расплата на волне {paybackWave}
+                      </div>
+                    )}
                   </button>
                 );
               }
@@ -733,6 +794,33 @@ export default function Home() {
               );
             })}
           </div>
+          <div className="upgrade-reroll" data-reroll-panel="true">
+            <button
+              type="button"
+              className={`reroll-btn ${snap.rerollAvailable ? '' : 'deficit'}`}
+              disabled={!snap.rerollAvailable}
+              onClick={() => getGame()?.rerollUpgrades()}
+              data-reroll="true"
+              data-reroll-available={snap.rerollAvailable ? 'true' : 'false'}
+              aria-label={
+                snap.rerollAvailable
+                  ? `Перебросить карточки за ${snap.rerollCost} токенов`
+                  : `Не хватает ${rerollDeficit} токенов для переброса`
+              }
+            >
+              <RotateCcw size={18} />
+              <span>Перебросить</span>
+              <strong data-reroll-cost="true">{snap.rerollCost}</strong>
+              {!isTouch && <kbd>R</kbd>}
+            </button>
+            <div className={`reroll-wallet ${snap.rerollAvailable ? '' : 'deficit'}`} data-reroll-wallet="true">
+              <Coins size={14} />
+              <span>Кошелёк: <strong data-token-wallet="true">{snap.tokenWallet}</strong></span>
+              {!snap.rerollAvailable && (
+                <em data-reroll-deficit="true">не хватает {rerollDeficit}</em>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -743,6 +831,25 @@ export default function Home() {
             <div className="modal-tag">PROCESS SUSPENDED</div>
             <h2>ПАУЗА</h2>
             <p className="modal-sub">Серверы на холостом ходу. Баги делают вид, что ничего не трогали.</p>
+            {takenDeals.length > 0 && (
+              <div className="pause-deals" data-pause-deals="true">
+                <div className="pause-deals-title">Заключённые сделки</div>
+                {takenDeals.map((deal) => (
+                  <div key={deal.id} className="pause-deal" data-pause-deal={deal.id}>
+                    <strong>{deal.name}</strong>
+                    <span className="pause-deal-benefit">Усиление: {deal.benefit}</span>
+                    <span className="pause-deal-cost">Цена: {deal.cost}</span>
+                    {deal.id === 'prodCredit' && payback && (
+                      <span className="pause-deal-payback">
+                        {payback.active
+                          ? 'Проценты по долгу: сейчас'
+                          : `Расплата на волне ${payback.wave}`}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="modal-actions">
               <button type="button" className="cta-primary compact" onClick={() => getGame()?.resumeRun()}>
                 <Play size={20} fill="currentColor" /> Продолжить {!isTouch && <kbd>ESC</kbd>}
