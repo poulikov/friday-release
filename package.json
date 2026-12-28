@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "verify": "node scripts/verify-game.mjs",
     "verify-jitter": "node scripts/verify-jitter.mjs",
-    "verify-incidents": "node scripts/verify-incidents.mjs"
+    "verify-incidents": "node scripts/verify-incidents.mjs",
+    "verify-evolutions": "node scripts/verify-evolutions.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^6.0.0",
