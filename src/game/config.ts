@@ -15,6 +15,8 @@ export const COLORS = {
   cream: 0xf3f7ec,
   yellow: 0xffd43b,
   ice: 0x8ef4ff,
+  canary: 0xb6ff4a,
+  canaryCore: 0xe8ff8a,
 };
 
 export const ARENA_RADIUS = 24;

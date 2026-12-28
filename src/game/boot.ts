@@ -62,6 +62,10 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     equipWeapon: (id: WeaponId) => current?.equipWeapon(id),
     continueEndless: () => current?.continueEndless(),
     lockFire: (locked: boolean) => current?.debugLockFire(locked),
+    unlockAllWeapons: () => current?.debugUnlockAllWeapons(),
+    spawnEnemyAt: (kind: number, x: number, z: number) => current?.debugSpawnEnemyAt(kind, x, z),
+    setEnemyHp: (index: number, hp: number) => current?.debugSetEnemyHp(index, hp),
+    combat: () => current?.debugCombatSnapshot(),
     hotfix: () => {
       const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
       if (g) {
