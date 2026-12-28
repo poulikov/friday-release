@@ -350,7 +350,7 @@ const freezeOff = [{ x: 0, z: 6 }];
 await spawnTank(0, 6);
 await debug.lockFire(false);
 await waitUntil(async () => {
-  await pinEnemies(freezeOff);
+  await debug.setEnemyPos(0, freezeOff[0].x, freezeOff[0].z);
   const current = await debug.combat();
   return current.enemies[0] && current.enemies[0].hp < TANK_HP;
 }, 4000, "macro hits enemy after switching off laser");
