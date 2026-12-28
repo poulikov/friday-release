@@ -492,6 +492,7 @@ export class FridayGame {
   private pvz = 0;
   private aimAngle = 0;
   private fireCd = 0;
+  private debugFireLocked = false;
   private shotCounter = 0;
   private invuln = 0;
   private dashTimer = 0;
@@ -1425,7 +1426,13 @@ export class FridayGame {
 
   debugClearEnemies(): void {
     while (this.enemies.length) this.releaseEnemyAt(this.enemies.length - 1);
+    while (this.bullets.length) this.releaseBulletAt(this.bullets.length - 1);
+    while (this.eBullets.length) this.releaseEnemyBulletAt(this.eBullets.length - 1);
     for (const p of this.portals) p.active = false;
+  }
+
+  debugClearPickups(): void {
+    while (this.pickups.length) this.releasePickupAt(this.pickups.length - 1);
   }
 
   debugSetHotfix(value: number): void {
@@ -1442,6 +1449,7 @@ export class FridayGame {
   }
 
   debugLockFire(locked: boolean): void {
+    this.debugFireLocked = locked;
     this.fireCd = locked ? 999 : 0;
   }
 
@@ -2506,7 +2514,8 @@ export class FridayGame {
     this.shoutCooldown = Math.max(0, this.shoutCooldown - dt);
     this.invuln = Math.max(0, this.invuln - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
-    this.fireCd -= dt;
+    if (this.debugFireLocked) this.fireCd = 999;
+    else this.fireCd -= dt;
     this.gunRecoil = Math.max(0, this.gunRecoil - dt * 10);
     this.hurtFlash = Math.max(0, this.hurtFlash - dt);
     if (this.comboTimer > 0) {

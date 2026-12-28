@@ -4,6 +4,7 @@
  * HUD banner, off-screen indicator, start/success/fail banners and SFX.
  *
  * Usage: npm run build && node scripts/verify-incidents.mjs
+ * Headless by default (CI-safe). Set HEADED=1 to launch a visible browser.
  */
 import { chromium } from "playwright";
 import { createServer } from "node:http";
@@ -50,6 +51,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
+let browser;
 const fail = (msg) => {
   console.error("VERIFY INCIDENTS FAIL:", msg);
   server.close();
@@ -60,8 +62,11 @@ const assert = (cond, msg) => { if (!cond) fail(msg); };
 
 await new Promise((r) => server.listen(0, r));
 const port = server.address().port;
-const browser = await chromium.launch({
-  headless: true,
+// Headless by default so GitHub Actions / Linux CI can run without DISPLAY.
+// HEADED=1 restores a visible window for local debugging.
+const headed = process.env.HEADED === "1" || process.env.HEADED === "true";
+browser = await chromium.launch({
+  headless: !headed,
   args: ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-swiftshader"],
 });
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
@@ -110,6 +115,7 @@ const debug = {
   victory: () => page.evaluate(() => window.__gameDebug.victory()),
   setPlayer: (x, z) => page.evaluate(([px, pz]) => window.__gameDebug.setPlayerPos(px, pz), [x, z]),
   clearEnemies: () => page.evaluate(() => window.__gameDebug.clearEnemies()),
+  clearPickups: () => page.evaluate(() => window.__gameDebug.clearPickups()),
   setHotfix: (v) => page.evaluate((n) => window.__gameDebug.setHotfix(n), v),
   setHp: (hp, maxHp) => page.evaluate(([h, m]) => window.__gameDebug.setHp(h, m), [hp, maxHp]),
   setMagnet: (lvl) => page.evaluate((n) => window.__gameDebug.setMagnet(n), lvl),
@@ -147,16 +153,73 @@ function meshCount(snap) {
   return snap.meshCount ?? 0;
 }
 
-// Wave 1: no incident scheduled
+async function hudVisible() {
+  return (await page.locator("[data-incident-hud='true']").count()) > 0;
+}
+
+async function assertNoIncident(label, { allowScheduled = false } = {}) {
+  await page.waitForTimeout(180);
+  const current = await debug.incident();
+  if (allowScheduled) {
+    assert(current.phase !== "active", `${label}: incident must not be active, got ${JSON.stringify(current)}`);
+  } else {
+    assert(current.phase === "idle" && current.type === null, `${label}: expected no incident, got ${JSON.stringify(current)}`);
+  }
+  assert(meshCount(current) === 0, `${label}: incident meshes should be absent, count=${meshCount(current)}`);
+  assert(current.hud == null, `${label}: snapshot HUD should be null, got ${JSON.stringify(current.hud)}`);
+  assert(!(await hudVisible()), `${label}: incident HUD banner should be hidden`);
+  return current;
+}
+
+async function waitForWaveElapsed(seconds, label) {
+  await waitUntil(async () => {
+    await debug.kills(0);
+    return (await debug.incident()).waveElapsed >= seconds;
+  }, Math.max(20000, seconds * 4000), label);
+}
+
+async function bannerTitle() {
+  const current = await debug.incident();
+  if (current.bannerTitle) return current.bannerTitle;
+  return page.locator(".wave-banner-title").textContent().catch(() => "");
+}
+
+async function waitForFailBanner() {
+  await waitUntil(async () => (await bannerTitle()) === "Инцидент ушёл в прод", 7000, "fail banner «Инцидент ушёл в прод»");
+}
+
+async function advanceToNextWave() {
+  let current = await debug.incident();
+  if (current.state === "playing") await debug.clearWave();
+  current = await debug.incident();
+  assert(current.state === "upgrade", `expected upgrade screen before next wave, got ${JSON.stringify(current)}`);
+  await debug.pick(0);
+  current = await debug.incident();
+  if (current.state === "upgrade") await debug.pick(0);
+  return debug.incident();
+}
+
+async function baselineWave3Champions() {
+  await debug.jump(2);
+  await debug.clearWave();
+  const next = await advanceToNextWave();
+  assert(next.wave === 3 && next.state === "playing", `baseline should reach wave 3, got ${JSON.stringify(next)}`);
+  assert(next.elitePenaltyAppliedThisWave === false, "baseline wave 3 must not apply an elite penalty");
+  return next.championCount;
+}
+
+// Wave 1: no incident even after more than 8s of real gameplay
 await debug.start();
 await debug.lockFire(true);
 await page.waitForTimeout(200);
 let snap = await debug.incident();
 assert(snap.wave === 1, `expected wave 1, got ${snap.wave}`);
-assert(snap.phase === "idle" && snap.type === null, `wave 1 should not schedule an incident, got ${JSON.stringify(snap)}`);
-assert(meshCount(snap) === 0, `wave 1 should have no incident meshes, count=${meshCount(snap)}`);
-assert(snap.hud === null, "wave 1 snapshot must not expose an incident HUD");
-assert((await page.locator("[data-incident-hud='true']").count()) === 0, "wave 1 must not show the incident HUD banner");
+await assertNoIncident("wave 1 start");
+await waitForWaveElapsed(8.5, "wave 1 elapsed >8s");
+snap = await debug.incident();
+assert(snap.wave === 1 && snap.state === "playing", `wave 1 should still be in progress after 8s, got ${JSON.stringify(snap)}`);
+assert(snap.waveElapsed >= 8.5, `wave 1 gameplay clock should exceed 8s, elapsed=${snap.waveElapsed}`);
+await assertNoIncident("wave 1 after >8s");
 
 // Wave 2: exactly one incident scheduled, auto-trigger enabled
 await debug.jump(2);
@@ -166,18 +229,18 @@ assert(snap.phase === "scheduled", `wave 2 should schedule an incident, got ${sn
 assert(["service", "pipeline", "deploy"].includes(snap.type), `unexpected incident type ${snap.type}`);
 assert(snap.delay >= 6 && snap.delay <= 8, `delay should be 6–8s, got ${snap.delay}`);
 assert(snap.autoEnabled === true, "normal runs must auto-trigger incidents now that mechanics are playable");
+assert(!(await hudVisible()), "scheduled wave 2 must not show the incident HUD before spawn");
 
-// Boss waves skip incidents, including endless multiples of 5
+// Boss waves skip incidents, including endless wave 15, even after the spawn window
 for (const wave of [5, 10, 15]) {
   await debug.jump(wave);
   snap = await debug.incident();
   assert(snap.wave === wave, `expected wave ${wave}, got ${snap.wave}`);
-  assert(snap.phase === "idle" && snap.type === null, `boss wave ${wave} should skip incidents, got ${JSON.stringify(snap)}`);
-  await page.waitForTimeout(250);
+  await assertNoIncident(`boss wave ${wave} start`);
+  await waitForWaveElapsed(8.5, `boss wave ${wave} elapsed >8s`);
   snap = await debug.incident();
-  assert(snap.phase === "idle" && snap.type === null, `boss wave ${wave} must stay incident-free, got ${JSON.stringify(snap)}`);
-  assert(snap.hud === null, `boss wave ${wave} snapshot must not expose an incident HUD`);
-  assert((await page.locator("[data-incident-hud='true']").count()) === 0, `boss wave ${wave} must not show the incident HUD banner`);
+  assert(snap.wave === wave && snap.state === "playing", `boss wave ${wave} should still be playing after 8s, got ${JSON.stringify(snap)}`);
+  await assertNoIncident(`boss wave ${wave} after >8s`);
 }
 
 // Regular endless wave still schedules
@@ -251,28 +314,10 @@ await waitUntil(async () => {
 }, 20000, "time trigger");
 snap = await debug.incident();
 assert(snap.waveElapsed >= 5.9 && snap.waveElapsed <= 8.6, `time trigger elapsed ${snap.waveElapsed} outside 6–8s window`);
-
-// Bonus upgrade: service success queues a second pick on the same wave
-await debug.jump(2);
-await debug.trigger("service");
-await debug.complete();
-snap = await debug.incident();
-assert(snap.phase === "completed" && snap.bonusUpgradeQueued === true, `service success should queue bonus upgrade, got ${JSON.stringify(snap)}`);
-assert(meshCount(snap) === 0, "completed service incident should remove 3D meshes");
-await debug.clearWave();
-snap = await debug.incident();
-assert(snap.state === "upgrade" && snap.wave === 2, `expected upgrade screen on wave 2, got ${JSON.stringify(snap)}`);
-assert(snap.bonusUpgradePick === false, "first upgrade pick should not be marked as bonus yet");
-await debug.pick(0);
-snap = await debug.incident();
-assert(snap.state === "upgrade" && snap.wave === 2, `bonus pick must stay on wave 2, got ${JSON.stringify(snap)}`);
-assert(snap.bonusUpgradePick === true, "second upgrade screen should be flagged as bonus");
-const bonusBadge = await page.locator("[data-bonus-upgrade='true']").count();
-assert(bonusBadge === 1, "upgrade screen should show the bonus badge");
-await debug.pick(0);
-snap = await debug.incident();
-assert(snap.state === "playing" && snap.wave === 3, `after bonus pick the run should advance to wave 3, got ${JSON.stringify(snap)}`);
-assert(snap.bonusUpgradeQueued === false && snap.bonusUpgradePick === false, "bonus flags should clear after the extra pick");
+assert(snap.spawnRadius <= 18.0001, `time-trigger spawn radius ${snap.spawnRadius} exceeds 18`);
+assert(snap.phase === "active", `time trigger should activate a real incident, got ${snap.phase}`);
+assert(await hudVisible(), "auto-spawned wave 2 incident should show the HUD banner");
+assert(meshCount(snap) > 0, "auto-spawned wave 2 incident should create 3D objects");
 
 // Consecutive normal waves should avoid repeating the previous type when possible
 await debug.jump(2);
@@ -284,21 +329,21 @@ snap = await debug.incident();
 assert(snap.wave === 3 && snap.phase === "scheduled", `expected scheduled incident on wave 3, got ${JSON.stringify(snap)}`);
 assert(snap.type !== firstType, `wave 3 should avoid repeating previous type ${firstType}, got ${snap.type}`);
 
-// Failure adds exactly one golden elite on wave 3
+const wave3BaselineChampions = await baselineWave3Champions();
+assert(wave3BaselineChampions === 0, `non-penalized wave 3 should spawn 0 golden elites, count=${wave3BaselineChampions}`);
+
+// Failure adds exactly one golden elite on wave 3 compared with a non-penalized wave
 await debug.jump(2);
 await debug.trigger("pipeline");
 await debug.failIncident();
 snap = await debug.incident();
 assert(snap.phase === "failed" && snap.pendingElitePenalty === true, `fail should queue elite penalty, got ${JSON.stringify(snap)}`);
 assert(meshCount(snap) === 0, "failed incident should remove 3D meshes");
-await debug.clearWave();
-snap = await page.evaluate(() => {
-  window.__gameDebug.pickUpgrade(0);
-  return window.__gameDebug.incident();
-});
+await waitForFailBanner();
+snap = await advanceToNextWave();
 assert(snap.wave === 3 && snap.state === "playing", `expected wave 3 after penalty, got ${JSON.stringify(snap)}`);
 assert(snap.elitePenaltyAppliedThisWave === true, "wave 3 should apply the pending elite penalty");
-assert(snap.championCount >= 1, `wave 3 should spawn a penalty champion, count=${snap.championCount}`);
+assert(snap.championCount === wave3BaselineChampions + 1, `penalized wave 3 should spawn +1 golden elite vs baseline ${wave3BaselineChampions}, count=${snap.championCount}`);
 assert(snap.pendingElitePenalty === false, "penalty should be consumed on the next wave");
 
 // Consecutive failure applies one elite to the following wave, without stacking
@@ -325,15 +370,22 @@ assert(snap.wave === 3, `expected wave 3, got ${snap.wave}`);
 assert(snap.elitePenaltyAppliedThisWave === false, "no elite penalty after a scheduled-only wave clear");
 assert(snap.championCount === 0, `wave 3 should have no champions without a penalty, count=${snap.championCount}`);
 
-// Active incident leftover at wave clear fails and penalizes
+// Active incident leftover at wave clear fails and penalizes the next wave
 await debug.jump(2);
 await debug.trigger("deploy");
 await debug.clearWave();
 snap = await debug.incident();
+assert(snap.state !== "gameover", "wave-end incident failure must not end the run");
 assert(snap.phase === "failed" && snap.pendingElitePenalty === true, `wave clear with active incident should fail it, got ${JSON.stringify(snap)}`);
 assert(meshCount(snap) === 0, "wave-clear failure should remove incident meshes");
+assert(snap.lastIncidentSfx === "incidentFail", `wave-end failure should play incidentFail, got ${snap.lastIncidentSfx}`);
+assert(snap.hud == null, "wave-end failure should hide the incident HUD");
+snap = await advanceToNextWave();
+assert(snap.wave === 3 && snap.state === "playing", `wave-end failure should continue into wave 3, got ${JSON.stringify(snap)}`);
+assert(snap.elitePenaltyAppliedThisWave === true, "wave-end failure should apply the elite penalty on the next wave");
+assert(snap.championCount === wave3BaselineChampions + 1, `wave-end failure should spawn +1 golden elite vs baseline ${wave3BaselineChampions}, count=${snap.championCount}`);
 
-// Timer expiration fails without ending the run
+// Timer expiration fails without ending the run, shows the fail banner, and penalizes the next wave
 await debug.jump(2);
 await debug.trigger("service");
 await parkAwayFromIncident();
@@ -344,6 +396,14 @@ snap = await debug.incident();
 assert(snap.state === "playing", "incident timeout must not end the run");
 assert(snap.pendingElitePenalty === true, "incident timeout should queue the elite penalty");
 assert(meshCount(snap) === 0, "timed-out incident should remove 3D meshes");
+await page.waitForTimeout(180);
+snap = await debug.incident();
+assert(snap.hud == null && !(await hudVisible()), "timer failure should hide the incident HUD banner");
+await waitForFailBanner();
+snap = await advanceToNextWave();
+assert(snap.wave === 3 && snap.state === "playing", `timer failure should continue into wave 3, got ${JSON.stringify(snap)}`);
+assert(snap.elitePenaltyAppliedThisWave === true, "timer failure should apply the elite penalty on the next wave");
+assert(snap.championCount === wave3BaselineChampions + 1, `timer failure should spawn +1 golden elite vs baseline ${wave3BaselineChampions}, count=${snap.championCount}`);
 
 // Normal run: auto incidents spawn on wave 2+ after the delay window
 await debug.jump(2);
@@ -383,9 +443,24 @@ snap = await debug.incident();
 assert(snap.bonusUpgradeQueued === true, "service success should queue a bonus upgrade");
 assert((snap.pickupCount ?? 0) > pickupsBeforeService || (snap.score ?? 0) > scoreBeforeService, `service success should award token shards, pickups ${pickupsBeforeService}->${snap.pickupCount} score ${scoreBeforeService}->${snap.score}`);
 assert(meshCount(snap) === 0, "service success should clean up zone meshes");
+assert(snap.hud == null && !(await hudVisible()), "service success should hide the incident HUD banner");
+await debug.clearWave();
+snap = await debug.incident();
+assert(snap.state === "upgrade" && snap.wave === 2, `service success should open the first upgrade pick on wave 2, got ${JSON.stringify(snap)}`);
+assert(snap.bonusUpgradePick === false, "first upgrade pick after a real service hold should not be marked as bonus yet");
+await debug.pick(0);
+snap = await debug.incident();
+assert(snap.state === "upgrade" && snap.wave === 2, `bonus pick must stay on wave 2 without skipping ahead, got ${JSON.stringify(snap)}`);
+assert(snap.bonusUpgradePick === true, "second upgrade screen should be flagged as bonus after a real service hold");
+assert((await page.locator("[data-bonus-upgrade='true']").count()) === 1, "upgrade screen should show the bonus badge after a real service hold");
+await debug.pick(0);
+snap = await debug.incident();
+assert(snap.state === "playing" && snap.wave === 3, `after the bonus pick the run should advance to wave 3, got ${JSON.stringify(snap)}`);
+assert(snap.bonusUpgradeQueued === false && snap.bonusUpgradePick === false, "bonus flags should clear after the extra pick");
 
 // «Сломанный пайплайн»: stationary node, HP scale, mini spawns, weapon kill, hotfix reward
 await debug.jump(2);
+await debug.lockFire(true);
 await debug.setPlayer(-18, -18);
 await debug.trigger("pipeline");
 await debug.clearEnemies();
@@ -394,7 +469,7 @@ snap = await debug.incident();
 assert(snap.phase === "active" && snap.type === "pipeline", `pipeline trigger failed: ${JSON.stringify(snap)}`);
 assert(snap.timer > 19 && snap.timer <= 20, `pipeline timer should start at 20s, got ${snap.timer}`);
 assert((snap.pipelineMaxHp ?? 0) > 0, `pipeline node should have HP, got ${snap.pipelineMaxHp}`);
-assert(Math.abs((snap.pipelineHp ?? 0) - snap.pipelineMaxHp) < 0.01, "pipeline node should start at full HP");
+assert(Math.abs((snap.pipelineHp ?? 0) - snap.pipelineMaxHp) < 0.01, `pipeline node should start at full HP, hp=${snap.pipelineHp}/${snap.pipelineMaxHp}`);
 const nodeX = snap.pipelineX;
 const nodeZ = snap.pipelineZ;
 const wave2Hp = snap.pipelineMaxHp;
@@ -497,6 +572,10 @@ await page.evaluate(() => {
   if (window.__incidentKeepAlive) clearInterval(window.__incidentKeepAlive);
   window.__fridayGame.invuln = 30;
 });
+await debug.lockFire(true);
+await debug.setMagnet(0);
+await debug.clearEnemies();
+await debug.clearPickups();
 await debug.setHp(40, 100);
 await debug.setHotfix(70);
 const deployBefore = await debug.incident();
@@ -517,6 +596,10 @@ assert(meshCount(snap) === 0, "collected deploy artifacts should be cleaned up")
 await debug.jump(2);
 await debug.trigger("deploy");
 await page.evaluate(() => { window.__fridayGame.invuln = 30; });
+await debug.lockFire(true);
+await debug.setMagnet(0);
+await debug.clearEnemies();
+await debug.clearPickups();
 await debug.setHp(90, 100);
 await debug.setHotfix(20);
 snap = await debug.incident();
@@ -528,7 +611,8 @@ await waitUntil(async () => (await debug.incident()).phase === "completed", 8000
 snap = await debug.incident();
 assert(snap.hp <= snap.maxHp + 0.01, `deploy heal must cap at max HP, hp=${snap.hp} max=${snap.maxHp}`);
 assert(Math.abs(snap.hp - snap.maxHp) < 0.6, `90+25 should cap at max HP 100, got ${snap.hp}`);
-assert(snap.hotfix >= 60 && snap.hotfix <= 100, `deploy should add 40% hotfix from 20, got ${snap.hotfix}`);
+assert(snap.hotfix >= 60 - 0.1, `deploy should add at least 40% hotfix from 20, got ${snap.hotfix}`);
+assert(snap.hotfix <= 100, `deploy hotfix must cap at 100, got ${snap.hotfix}`);
 
 // Wave-end with an unsolved playable incident still penalizes without ending the run
 await debug.jump(2);
@@ -540,22 +624,49 @@ snap = await debug.incident();
 assert(snap.state !== "gameover", "failing an incident at wave end must not end the run");
 assert(snap.phase === "failed" && snap.pendingElitePenalty === true, `unsolved pipeline at wave end should penalize, got ${JSON.stringify(snap)}`);
 
-// Cleanup: restart, title, death, victory, debug jump, wave change
+// Cleanup: restart and menu exit must clear active incident, bonus queue, and elite penalty
 await debug.jump(2);
-await debug.setPlayer(-18, -18);
-await debug.trigger("pipeline");
+await debug.trigger("service");
 await parkAwayFromIncident();
 snap = await debug.incident();
-assert(meshCount(snap) > 0, "pipeline trigger should create meshes before cleanup checks");
-await debug.failIncident();
-snap = await debug.incident();
-assert(snap.pendingElitePenalty === true && snap.phase === "failed", "setup penalty before cleanup checks");
-
+assert(snap.phase === "active" && meshCount(snap) > 0, "active incident should exist before restart cleanup");
 await debug.start();
 await debug.lockFire(true);
 snap = await debug.incident();
-assert(snap.wave === 1 && snap.phase === "idle" && snap.pendingElitePenalty === false && snap.bonusUpgradeQueued === false, `restart should reset incident state, got ${JSON.stringify(snap)}`);
-assert(meshCount(snap) === 0, "restart should remove incident meshes");
+assert(snap.wave === 1 && snap.phase === "idle" && snap.pendingElitePenalty === false && snap.bonusUpgradeQueued === false && snap.bonusUpgradePick === false, `restart should clear an active incident, got ${JSON.stringify(snap)}`);
+await assertNoIncident("restart from active incident");
+
+await debug.jump(2);
+await debug.trigger("service");
+await debug.complete();
+snap = await debug.incident();
+assert(snap.bonusUpgradeQueued === true, "bonus queue should be set before restart cleanup");
+await debug.start();
+await debug.lockFire(true);
+snap = await debug.incident();
+assert(snap.bonusUpgradeQueued === false && snap.bonusUpgradePick === false && snap.pendingElitePenalty === false, `restart should clear the bonus upgrade queue, got ${JSON.stringify(snap)}`);
+await assertNoIncident("restart from bonus queue");
+
+await debug.jump(2);
+await debug.trigger("pipeline");
+await debug.failIncident();
+snap = await debug.incident();
+assert(snap.pendingElitePenalty === true, "penalty should be pending before restart cleanup");
+await debug.start();
+await debug.lockFire(true);
+snap = await debug.incident();
+assert(snap.wave === 1 && snap.pendingElitePenalty === false && snap.bonusUpgradeQueued === false, `restart should clear the pending elite penalty, got ${JSON.stringify(snap)}`);
+await assertNoIncident("restart from elite penalty");
+
+await debug.jump(2);
+await debug.trigger("deploy");
+await parkAwayFromIncident();
+snap = await debug.incident();
+assert(snap.phase === "active" && meshCount(snap) > 0, "active incident should exist before menu cleanup");
+await debug.title();
+snap = await debug.incident();
+assert(snap.phase === "idle" && snap.bonusUpgradeQueued === false && snap.bonusUpgradePick === false && snap.pendingElitePenalty === false, `backToTitle should clear an active incident, got ${JSON.stringify(snap)}`);
+await assertNoIncident("menu exit from active incident");
 
 await debug.jump(2);
 await debug.trigger("service");
@@ -568,6 +679,16 @@ await debug.title();
 snap = await debug.incident();
 assert(snap.phase === "idle" && snap.bonusUpgradeQueued === false && snap.bonusUpgradePick === false && snap.pendingElitePenalty === false, `backToTitle should reset incident state, got ${JSON.stringify(snap)}`);
 assert(meshCount(snap) === 0, "backToTitle should remove incident meshes");
+
+await debug.jump(2);
+await debug.trigger("pipeline");
+await debug.failIncident();
+snap = await debug.incident();
+assert(snap.pendingElitePenalty === true, "penalty should be pending before menu cleanup");
+await debug.title();
+snap = await debug.incident();
+assert(snap.pendingElitePenalty === false && snap.bonusUpgradeQueued === false && snap.phase === "idle", `backToTitle should clear the pending elite penalty, got ${JSON.stringify(snap)}`);
+await assertNoIncident("menu exit from elite penalty");
 
 await debug.jump(2);
 await debug.trigger("deploy");
@@ -725,7 +846,8 @@ assert(snap.targetOnScreen === false, "parked camera should treat the service zo
 assert(snap.indicatorY >= 140 && snap.indicatorY <= 380, `direction indicator should sit in the playfield below the HUD and above the weapon dock, y=${snap.indicatorY}`);
 await captureShot("incident_direction_indicator.png");
 
-await debug.complete();
+await debug.setPlayer(snap.spawnX, snap.spawnZ);
+await waitUntil(async () => (await debug.incident()).phase === "completed", 15000, "HUD service hold complete");
 await waitForBannerTitle("Инцидент закрыт");
 snap = await debug.incident();
 assert(snap.lastIncidentSfx === "incidentSuccess", `success should play incidentSuccess, got ${snap.lastIncidentSfx}`);
@@ -758,8 +880,25 @@ snap = await debug.incident();
 assert(hud.title === TITLES.deploy, `deploy HUD title mismatch: ${hud.title}`);
 assert(hud.progress === "0 / 3", `deploy progress should start at "0 / 3", got ${hud.progress}`);
 assert(hud.reward === REWARDS.deploy, `deploy reward mismatch: ${hud.reward}`);
-await debug.setPlayer(-20, -20);
+{
+  const corners = [[-20, -20], [-20, 20], [20, -20], [20, 20]];
+  let best = corners[0];
+  let bestGap = -Infinity;
+  for (const corner of corners) {
+    let nearest = Infinity;
+    for (const art of snap.artifacts) {
+      if (art.collected) continue;
+      nearest = Math.min(nearest, Math.hypot(corner[0] - art.x, corner[1] - art.z));
+    }
+    if (nearest > bestGap) {
+      bestGap = nearest;
+      best = corner;
+    }
+  }
+  await debug.setPlayer(best[0], best[1]);
+}
 await settleCamera();
+await waitUntil(async () => (await debug.incident()).indicatorVisible === true, 2500, "deploy off-screen indicator");
 snap = await debug.incident();
 assert(snap.indicatorVisible === true, "deploy indicator should point toward the nearest uncollected artifact when it is off-screen");
 const firstArt = snap.artifacts.find((art) => !art.collected);
