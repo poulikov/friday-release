@@ -32,7 +32,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getGame, startGame, stopGame } from '@/game/boot';
-import type { HudSnapshot, ScreenState } from '@/game/game';
+import type { HudChoiceCard, HudSnapshot, ScreenState } from '@/game/game';
 import { WEAPONS, weaponUnlockProgress, type WeaponId, type WeaponSpec } from '@/game/career';
 import { DIFFICULTIES, type DifficultyId, type UpgradeSpec } from '@/game/config';
 
@@ -670,7 +670,32 @@ export default function Home() {
             </div>
           </div>
           <div className="upgrade-cards">
-            {snap.upgrades.map((u, idx) => {
+            {(snap.choiceCards?.length
+              ? snap.choiceCards
+              : snap.upgrades.map((upgrade) => ({ kind: 'upgrade' as const, upgrade }))
+            ).map((card: HudChoiceCard, idx) => {
+              if (card.kind === 'deal') {
+                return (
+                  <button
+                    key={`deal-${card.deal.id}-${idx}`}
+                    type="button"
+                    className="upgrade-card accent-coral"
+                    onClick={() => getGame()?.pickUpgrade(idx)}
+                    data-deal-id={card.deal.id}
+                    data-choice-kind="deal"
+                  >
+                    <div className="card-top-row">
+                      <div className="upgrade-icon"><UpgradeIcon name="hammer" /></div>
+                      {!isTouch && <kbd className="choice-kbd">{idx + 1}</kbd>}
+                    </div>
+                    <div className="card-lvl">СДЕЛКА С ТЕХДОЛГОМ</div>
+                    <h3>{card.deal.name}</h3>
+                    <div className="card-tag">{card.deal.benefit}</div>
+                    <p>{card.deal.cost}</p>
+                  </button>
+                );
+              }
+              const u = card.upgrade;
               const lvl = snap.upgradeLevels[u.key as UpgradeSpec['key']] ?? 0;
               const hint = snap.upgradeHints[idx];
               const towardsEvolution = !!hint?.towardsEvolution;
@@ -682,6 +707,7 @@ export default function Home() {
                   className={`upgrade-card accent-${u.accent}${towardsEvolution ? ' towards-evolution' : ''}${unlocksEvolution ? ' unlocks-evolution' : ''}`}
                   onClick={() => getGame()?.pickUpgrade(idx)}
                   data-upgrade-key={u.key}
+                  data-choice-kind="upgrade"
                   data-towards-evolution={towardsEvolution ? 'true' : 'false'}
                   data-unlocks-evolution={unlocksEvolution ? 'true' : 'false'}
                 >
