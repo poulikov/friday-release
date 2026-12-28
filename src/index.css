@@ -670,6 +670,60 @@ button.bar-block {
   top: 34%;
 }
 
+.wave-banner.below-boss {
+  top: 28%;
+}
+
+.wave-banner.below-incident.below-boss {
+  top: 38%;
+}
+
+.hud-evolution {
+  position: absolute;
+  top: calc(var(--safe-top) + 118px);
+  left: var(--safe-left);
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(240px, 42vw);
+  padding: 7px 10px 8px;
+  border-radius: 10px;
+  background: rgba(8, 18, 31, 0.84);
+  border: 1px solid color-mix(in srgb, var(--w-color, var(--cyan)) 55%, transparent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--w-color, var(--cyan)) 18%, transparent);
+  pointer-events: none;
+}
+
+.hud-evolution-kicker {
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.hud-evolution strong {
+  font: 700 12px var(--font-body);
+  color: var(--cream);
+  line-height: 1.25;
+}
+
+.hud-evolution.unlocked {
+  border-color: color-mix(in srgb, var(--w-color, var(--lime)) 75%, transparent);
+}
+
+.hud-evolution.unlocked strong {
+  color: var(--w-color, var(--lime));
+}
+
+.hud-evolution.below-boss {
+  top: calc(var(--safe-top) + 148px);
+}
+
+.hud-evolution.below-incident {
+  top: calc(var(--safe-top) + 156px);
+}
+
 .wave-banner-title {
   font: 800 clamp(18px, 2.4vw, 28px) var(--font-display);
   color: var(--lime);
@@ -1083,6 +1137,46 @@ button.bar-block {
   font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
+}
+
+.upgrade-card.towards-evolution {
+  border-color: color-mix(in srgb, currentColor 70%, white 10%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent), 0 16px 32px rgba(0, 0, 0, 0.28);
+}
+
+.upgrade-card.unlocks-evolution {
+  box-shadow: 0 0 0 1px var(--lime), 0 0 28px rgba(198, 255, 62, 0.22);
+}
+
+.card-evo-hint {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+}
+
+.card-evo-hint strong {
+  font: 700 12px var(--font-body);
+  color: var(--cream);
+  line-height: 1.3;
+}
+
+.card-evo-hint span {
+  font: 700 11px var(--font-mono);
+  color: currentColor;
+}
+
+.card-evo-hint.ready {
+  background: rgba(198, 255, 62, 0.12);
+  border-color: rgba(198, 255, 62, 0.55);
+}
+
+.card-evo-hint.ready strong {
+  color: var(--lime);
 }
 
 /* End screens */
@@ -1509,6 +1603,40 @@ button.bar-block {
     top: 38%;
   }
 
+  .wave-banner.below-boss {
+    top: 32%;
+  }
+
+  .wave-banner.below-incident.below-boss {
+    top: 42%;
+  }
+
+  .hud-evolution {
+    top: calc(var(--safe-top) + 150px);
+    max-width: min(200px, 46vw);
+    padding: 6px 8px 7px;
+  }
+
+  .hud-evolution.below-boss {
+    top: calc(var(--safe-top) + 168px);
+  }
+
+  .hud-evolution.below-incident {
+    top: calc(var(--safe-top) + 204px);
+  }
+
+  .hud-evolution.below-incident.below-boss {
+    top: calc(var(--safe-top) + 204px);
+  }
+
+  .hud-evolution-kicker {
+    font-size: 9px;
+  }
+
+  .hud-evolution strong {
+    font-size: 11px;
+  }
+
   .wave-banner-title {
     font-size: 15px;
     white-space: normal;
@@ -1549,7 +1677,7 @@ button.bar-block {
   }
 
   .card-top-row {
-    grid-row: span 4;
+    grid-row: span 5;
   }
 
   .choice-kbd {
@@ -1577,6 +1705,20 @@ button.bar-block {
   .upgrade-card p {
     font-size: 11px;
     line-height: 1.35;
+  }
+
+  .card-evo-hint {
+    grid-column: 2;
+    margin-top: 6px;
+    padding: 6px 8px;
+  }
+
+  .card-evo-hint strong {
+    font-size: 11px;
+  }
+
+  .card-evo-hint span {
+    font-size: 10px;
   }
 
   .modal-card {
@@ -1754,6 +1896,21 @@ button.bar-block {
   color: var(--muted);
 }
 
+.weapon-slot.evolved {
+  border-color: color-mix(in srgb, var(--w-color, var(--lime)) 70%, transparent);
+}
+
+.weapon-evo-badge {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--w-color, var(--lime));
+  text-shadow: 0 0 8px color-mix(in srgb, var(--w-color, var(--lime)) 70%, transparent);
+}
+
 /* Mobile weapon switch */
 .mobile-weapon-switch {
   position: absolute;
@@ -1765,6 +1922,43 @@ button.bar-block {
   align-items: stretch;
   gap: 6px;
   max-width: calc(100vw - 24px);
+}
+
+.mw-main.evolved {
+  box-shadow: 0 0 18px color-mix(in srgb, var(--w-color, var(--lime)) 40%, transparent);
+}
+
+.mw-main .weapon-evo-badge {
+  top: 4px;
+  right: 8px;
+}
+
+.mw-evo-pips {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.mw-evo-pip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.mw-evo-pip.current {
+  background: var(--w-color, var(--cyan));
+}
+
+.mw-evo-pip.evolved {
+  background: var(--w-color, var(--lime));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--w-color, var(--lime)) 70%, transparent);
+  border-color: var(--cream);
 }
 
 .mw-arrow {
@@ -2398,6 +2592,10 @@ button.bar-block {
   .mobile-weapon-switch {
     bottom: calc(var(--safe-bottom) + 176px);
     gap: 5px;
+  }
+
+  .mw-evo-pips {
+    bottom: calc(100% + 5px);
   }
 
   .mw-main {

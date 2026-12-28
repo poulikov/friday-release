@@ -21,7 +21,8 @@ export type SfxName =
   | 'ui'
   | 'incidentStart'
   | 'incidentSuccess'
-  | 'incidentFail';
+  | 'incidentFail'
+  | 'evolution';
 
 const MUTE_KEY = 'fridayRelease.muted';
 
@@ -247,6 +248,13 @@ export class AudioSystem {
         this.tone('sawtooth', 311, 147, 0.22, 0.2, out);
         this.tone('square', 196, 98, 0.26, 0.14, out, 0.09);
         this.noise(0.16, 0.14, 720, 'lowpass', out);
+        break;
+      case 'evolution':
+        this.tone('sine', 392, 523, 0.12, 0.16, out);
+        this.tone('triangle', 523, 659, 0.14, 0.15, out, 0.08);
+        this.tone('sine', 784, 1046, 0.18, 0.14, out, 0.16);
+        this.tone('triangle', 1175, 1568, 0.22, 0.1, out, 0.26);
+        this.noise(0.18, 0.08, 4200, 'highpass', out, 0.12);
         break;
     }
   }

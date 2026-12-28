@@ -72,6 +72,7 @@ import {
   getEvolutionProgress,
   isEvolutionActive,
   isEvolutionUnlockMet,
+  type EvolutionDefinition,
   type EvolutionId,
 } from './evolutions';
 import {
@@ -121,6 +122,26 @@ export interface HudIncident {
   phase: IncidentPhase;
 }
 
+export interface HudWeaponEvolution {
+  upgradeKey: UpgradeKey;
+  upgradeName: string;
+  level: number;
+  maxLevel: number;
+  unlocked: boolean;
+  evolutionId: EvolutionId;
+  evolutionName: string;
+  shortDescription: string;
+}
+
+export interface HudUpgradeHint {
+  key: UpgradeKey;
+  towardsEvolution: boolean;
+  unlocksEvolution: boolean;
+  evolutionName: string | null;
+  level: number;
+  maxLevel: number;
+}
+
 export interface HudSnapshot {
   state: ScreenState;
   difficulty: DifficultyId;
@@ -168,6 +189,9 @@ export interface HudSnapshot {
   nextWaveThreats: { text: string; fresh: boolean }[];
   bonusUpgrade: boolean;
   incident: HudIncident | null;
+  weaponEvolution: HudWeaponEvolution | null;
+  upgradeHints: HudUpgradeHint[];
+  unlockedEvolutions: WeaponId[];
 }
 
 interface ThermalVent {
@@ -991,7 +1015,51 @@ export class FridayGame {
       nextWaveThreats: this.forecastWaveThreats(this.wave + 1),
       bonusUpgrade: this.bonusUpgradePick,
       incident: this.hudIncident(),
+      weaponEvolution: this.hudWeaponEvolution(),
+      upgradeHints: this.hudUpgradeHints(),
+      unlockedEvolutions: this.hudUnlockedEvolutionWeapons(),
     };
+  }
+
+  private hudWeaponEvolution(): HudWeaponEvolution | null {
+    const evolution = getEvolutionForWeapon(this.career.data.equippedWeapon);
+    if (!evolution) return null;
+    const spec = UPGRADES.find((upgrade) => upgrade.key === evolution.upgradeKey);
+    const progress = getEvolutionProgress(evolution.upgradeKey, this.upgrades[evolution.upgradeKey] ?? 0);
+    return {
+      upgradeKey: evolution.upgradeKey,
+      upgradeName: spec?.name ?? evolution.upgradeKey,
+      level: progress.level,
+      maxLevel: progress.maxLevel,
+      unlocked: this.unlockedEvolutions.has(evolution.id),
+      evolutionId: evolution.id,
+      evolutionName: evolution.name,
+      shortDescription: evolution.shortDescription,
+    };
+  }
+
+  private hudUpgradeHints(): HudUpgradeHint[] {
+    const weaponEvolution = this.hudWeaponEvolution();
+    return this.currentChoices.map((choice) => {
+      const level = this.upgrades[choice.key] ?? 0;
+      const towardsEvolution = !!weaponEvolution
+        && !weaponEvolution.unlocked
+        && choice.key === weaponEvolution.upgradeKey;
+      return {
+        key: choice.key,
+        towardsEvolution,
+        unlocksEvolution: towardsEvolution && level + 1 >= (weaponEvolution?.maxLevel ?? choice.maxLevel),
+        evolutionName: towardsEvolution ? weaponEvolution!.evolutionName : null,
+        level: towardsEvolution ? weaponEvolution!.level : level,
+        maxLevel: towardsEvolution ? weaponEvolution!.maxLevel : choice.maxLevel,
+      };
+    });
+  }
+
+  private hudUnlockedEvolutionWeapons(): WeaponId[] {
+    return EVOLUTIONS
+      .filter((evolution) => this.unlockedEvolutions.has(evolution.id))
+      .map((evolution) => evolution.weaponId);
   }
 
   private hudIncident(): HudIncident | null {
@@ -1266,7 +1334,12 @@ export class FridayGame {
     this.audio.sfx('wave');
     const title = isBossWave(this.wave) ? `БОСС · ВОЛНА ${this.wave}` : `ВОЛНА ${this.wave}`;
     const sub = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, this.wave - 1)] ?? 'Серверная ночь продолжается';
-    this.showBanner(title, sub, isBossWave(this.wave) ? 'coral' : 'lime', 3.0);
+    const tone = isBossWave(this.wave) ? 'coral' : 'lime';
+    if (this.bannerTimer > 0.15 || this.pendingBanners.length > 0) {
+      this.pendingBanners.push({ title, sub, tone });
+    } else {
+      this.showBanner(title, sub, tone, 3.0);
+    }
     this.clearFocus();
     this.emit();
   }
@@ -1809,18 +1882,31 @@ export class FridayGame {
     this.unlockedEvolutions.clear();
   }
 
-  private tryUnlockEvolutionForUpgrade(key: UpgradeKey): void {
+  private tryUnlockEvolutionForUpgrade(key: UpgradeKey): EvolutionDefinition | null {
     const evolution = getEvolutionForUpgrade(key);
-    if (!evolution) return;
-    if (this.unlockedEvolutions.has(evolution.id)) return;
+    if (!evolution) return null;
+    if (this.unlockedEvolutions.has(evolution.id)) return null;
     const level = this.upgrades[key] ?? 0;
-    if (!isEvolutionUnlockMet(key, level)) return;
+    if (!isEvolutionUnlockMet(key, level)) return null;
     this.unlockedEvolutions.add(evolution.id);
+    return evolution;
+  }
+
+  private announceEvolutionUnlock(evolution: EvolutionDefinition): void {
+    this.audio.sfx('evolution');
+    const weaponName = getWeaponSpec(evolution.weaponId).name;
+    const title = evolution.name;
+    const sub = `${weaponName} · ${evolution.shortDescription}`;
+    if (this._state === 'playing' && this.bannerTimer <= 0.15 && this.pendingBanners.length === 0) {
+      this.showBanner(title, sub, 'lime', 3.4);
+    } else {
+      this.pendingBanners.push({ title, sub, tone: 'lime' });
+    }
   }
 
   private applyUpgrade(key: UpgradeKey): void {
     this.upgrades[key] = (this.upgrades[key] ?? 0) + 1;
-    this.tryUnlockEvolutionForUpgrade(key);
+    const unlocked = this.tryUnlockEvolutionForUpgrade(key);
     if (key === 'maxhp') {
       this.maxHp += 25;
       this.hp = Math.min(this.maxHp, this.hp + 35);
@@ -1828,6 +1914,7 @@ export class FridayGame {
     if (key === 'secondwind') this.secondWindReady = true;
     this.addShockwave(this.px, this.pz, 6, 0xc6ff3e, 0.45);
     this.spawnBurst(this.px, 1.4, this.pz, 24, 0xc6ff3e, 10);
+    if (unlocked) this.announceEvolutionUnlock(unlocked);
   }
 
   private openUpgradeSelection(): void {

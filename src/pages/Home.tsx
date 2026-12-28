@@ -505,9 +505,31 @@ export default function Home() {
           )}
 
           {snap.banner && state === 'playing' && (
-            <div key={snap.banner.id} className={`wave-banner tone-${snap.banner.tone}${snap.incident ? ' below-incident' : ''}`}>
+            <div
+              key={snap.banner.id}
+              className={`wave-banner tone-${snap.banner.tone}${snap.incident ? ' below-incident' : ''}${snap.bossActive ? ' below-boss' : ''}`}
+              data-wave-banner="true"
+            >
               <div className="wave-banner-title">{snap.banner.title}</div>
               <div className="wave-banner-sub">{snap.banner.subtitle}</div>
+            </div>
+          )}
+
+          {state === 'playing' && !showHelp && !showArsenal && snap.weaponEvolution && (
+            <div
+              className={`hud-evolution ${snap.weaponEvolution.unlocked ? 'unlocked' : ''}${snap.incident ? ' below-incident' : ''}${snap.bossActive ? ' below-boss' : ''}`}
+              data-evo-hud="true"
+              data-evo-unlocked={snap.weaponEvolution.unlocked ? 'true' : 'false'}
+              style={{ '--w-color': snap.weaponColor } as CSSProperties}
+            >
+              <span className="hud-evolution-kicker">
+                {snap.weaponEvolution.unlocked ? 'Эволюция открыта' : 'До эволюции'}
+              </span>
+              <strong>
+                {snap.weaponEvolution.unlocked
+                  ? snap.weaponEvolution.evolutionName
+                  : `${snap.weaponEvolution.upgradeName} · ${snap.weaponEvolution.level} / ${snap.weaponEvolution.maxLevel}`}
+              </strong>
             </div>
           )}
 
@@ -517,16 +539,20 @@ export default function Home() {
               {WEAPONS.map((w, idx) => {
                 const unlocked = snap.unlockedWeapons.includes(w.id);
                 const selected = snap.weaponId === w.id;
+                const evolved = snap.unlockedEvolutions.includes(w.id);
                 return (
                   <button
                     key={w.id}
                     type="button"
-                    className={`weapon-slot ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'}`}
+                    className={`weapon-slot ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'} ${evolved ? 'evolved' : ''}`}
                     style={{ '--w-color': w.color } as CSSProperties}
                     onClick={() => getGame()?.equipBySlot(idx)}
-                    title={unlocked ? `${w.name} — ${w.tag}` : `Закрыто: ${w.meritLabel}`}
+                    title={unlocked ? `${w.name} — ${w.tag}${evolved ? ' · эволюция открыта' : ''}` : `Закрыто: ${w.meritLabel}`}
+                    data-weapon-slot={w.id}
+                    data-evolved={evolved ? 'true' : 'false'}
                   >
                     <kbd>{w.hotkey}</kbd>
+                    {evolved && <i className="weapon-evo-badge" aria-hidden="true">✦</i>}
                     {unlocked ? <WeaponGlyph id={w.id} size={18} /> : <Lock size={15} />}
                     <span>{w.shortName}</span>
                   </button>
@@ -546,13 +572,44 @@ export default function Home() {
                 <button type="button" className="mw-arrow" onClick={() => getGame()?.cycleWeapon(-1)} aria-label="Предыдущее оружие">
                   <ChevronLeft size={20} />
                 </button>
-                <button type="button" className="mw-main" onClick={() => getGame()?.cycleWeapon(1)} title="Нажми, чтобы сменить оружие">
+                <button
+                  type="button"
+                  className={`mw-main ${snap.unlockedEvolutions.includes(snap.weaponId) ? 'evolved' : ''}`}
+                  onClick={() => getGame()?.cycleWeapon(1)}
+                  title="Нажми, чтобы сменить оружие"
+                  data-evolved={snap.unlockedEvolutions.includes(snap.weaponId) ? 'true' : 'false'}
+                >
+                  {snap.unlockedEvolutions.includes(snap.weaponId) && <i className="weapon-evo-badge" aria-hidden="true">✦</i>}
                   <WeaponGlyph id={snap.weaponId} size={18} />
-                  <span>{snap.career.unlockedWeapons.length > 1 ? snap.weaponName : 'Макрос (открывай новое!)'}</span>
+                  <span>
+                    {snap.career.unlockedWeapons.length > 1
+                      ? (snap.weaponEvolution?.unlocked ? snap.weaponEvolution.evolutionName : snap.weaponName)
+                      : 'Макрос (открывай новое!)'}
+                  </span>
+                  {state === 'playing' && snap.weaponEvolution && (
+                    <small data-evo-progress="true">
+                      {snap.weaponEvolution.unlocked
+                        ? 'Эволюция открыта'
+                        : `${snap.weaponEvolution.level} / ${snap.weaponEvolution.maxLevel}`}
+                    </small>
+                  )}
                 </button>
                 <button type="button" className="mw-arrow" onClick={() => getGame()?.cycleWeapon(1)} aria-label="Следующее оружие">
                   <ChevronRight size={20} />
                 </button>
+                {state === 'playing' && snap.unlockedWeapons.length > 1 && (
+                  <div className="mw-evo-pips" data-evo-pips="true" aria-hidden="true">
+                    {WEAPONS.filter((w) => snap.unlockedWeapons.includes(w.id)).map((w) => (
+                      <span
+                        key={w.id}
+                        className={`mw-evo-pip ${snap.weaponId === w.id ? 'current' : ''} ${snap.unlockedEvolutions.includes(w.id) ? 'evolved' : ''}`}
+                        data-weapon={w.id}
+                        data-evolved={snap.unlockedEvolutions.includes(w.id) ? 'true' : 'false'}
+                        style={{ '--w-color': w.color } as CSSProperties}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="touch-controls">
                 <div
@@ -615,8 +672,19 @@ export default function Home() {
           <div className="upgrade-cards">
             {snap.upgrades.map((u, idx) => {
               const lvl = snap.upgradeLevels[u.key as UpgradeSpec['key']] ?? 0;
+              const hint = snap.upgradeHints[idx];
+              const towardsEvolution = !!hint?.towardsEvolution;
+              const unlocksEvolution = !!hint?.unlocksEvolution;
               return (
-                <button key={`${u.key}-${idx}`} type="button" className={`upgrade-card accent-${u.accent}`} onClick={() => getGame()?.pickUpgrade(idx)}>
+                <button
+                  key={`${u.key}-${idx}`}
+                  type="button"
+                  className={`upgrade-card accent-${u.accent}${towardsEvolution ? ' towards-evolution' : ''}${unlocksEvolution ? ' unlocks-evolution' : ''}`}
+                  onClick={() => getGame()?.pickUpgrade(idx)}
+                  data-upgrade-key={u.key}
+                  data-towards-evolution={towardsEvolution ? 'true' : 'false'}
+                  data-unlocks-evolution={unlocksEvolution ? 'true' : 'false'}
+                >
                   <div className="card-top-row">
                     <div className="upgrade-icon"><UpgradeIcon name={u.icon} /></div>
                     {!isTouch && <kbd className="choice-kbd">{idx + 1}</kbd>}
@@ -625,6 +693,16 @@ export default function Home() {
                   <h3>{u.name}</h3>
                   <div className="card-tag">{u.tag}</div>
                   <p>{u.desc}</p>
+                  {towardsEvolution && hint && (
+                    <div className={`card-evo-hint ${unlocksEvolution ? 'ready' : ''}`} data-evo-hint="true">
+                      <strong>
+                        {unlocksEvolution
+                          ? `Откроет эволюцию: ${hint.evolutionName}`
+                          : `К эволюции: ${hint.evolutionName}`}
+                      </strong>
+                      <span>{hint.level} / {hint.maxLevel}</span>
+                    </div>
+                  )}
                 </button>
               );
             })}
