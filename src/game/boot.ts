@@ -53,6 +53,7 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     setPlayerPos: (x: number, z: number) => current?.debugSetPlayerPos(x, z),
     clearEnemies: () => current?.debugClearEnemies(),
     clearPickups: () => current?.debugClearPickups(),
+    spawnPickup: (kind: number, x: number, z: number, value?: number) => current?.debugSpawnPickup(kind, x, z, value),
     setHotfix: (value: number) => current?.debugSetHotfix(value),
     setHp: (hp: number, maxHp?: number) => current?.debugSetHp(hp, maxHp),
     setMagnet: (level: number) => current?.debugSetMagnet(level),

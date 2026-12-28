@@ -11,7 +11,8 @@
     "verify": "node scripts/verify-game.mjs",
     "verify-jitter": "node scripts/verify-jitter.mjs",
     "verify-incidents": "node scripts/verify-incidents.mjs",
-    "verify-evolutions": "node scripts/verify-evolutions.mjs"
+    "verify-evolutions": "node scripts/verify-evolutions.mjs",
+    "verify-deals": "node scripts/verify-deals.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^6.0.0",
