@@ -64,6 +64,9 @@ jobs:
       - name: Verify bosses
         run: npm run verify-bosses
 
+      - name: Verify progression
+        run: npm run verify-progression
+
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

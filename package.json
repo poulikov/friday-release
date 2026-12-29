@@ -14,7 +14,8 @@
     "verify-evolutions": "node scripts/verify-evolutions.mjs",
     "verify-deals": "node scripts/verify-deals.mjs",
     "verify-stages": "node scripts/verify-stages.mjs",
-    "verify-bosses": "node scripts/verify-bosses.mjs"
+    "verify-bosses": "node scripts/verify-bosses.mjs",
+    "verify-progression": "node scripts/verify-progression.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^6.0.0",
