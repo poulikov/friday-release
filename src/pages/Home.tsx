@@ -36,6 +36,7 @@ import { getGame, startGame, stopGame } from '@/game/boot';
 import type { HudChoiceCard, HudSnapshot, ScreenState } from '@/game/game';
 import { WEAPONS, weaponUnlockProgress, type WeaponId, type WeaponSpec } from '@/game/career';
 import { DIFFICULTIES, type DifficultyId, type UpgradeSpec } from '@/game/config';
+import { type GradeId } from '@/game/grades';
 import { getDealById, prodCreditPaybackWave, type DealId } from '@/game/deals';
 
 function formatTime(sec: number): string {
@@ -380,6 +381,31 @@ export default function Home() {
                     <button key={id} type="button" className={`diff-btn ${active ? 'active' : ''}`} onClick={() => getGame()?.setDifficulty(id)}>
                       <strong>{d.label}</strong>
                       <small>{d.tagline}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grade-block" data-grade-select="true">
+              <div className="micro-label">ГРЕЙД ИНЦИДЕНТА</div>
+              <div className="grade-options" role="group" aria-label="Грейд инцидента">
+                {snap.grades.map((grade) => {
+                  const locked = !grade.unlocked;
+                  return (
+                    <button
+                      key={grade.id}
+                      type="button"
+                      className={`grade-btn ${grade.selected ? 'active' : ''} ${locked ? 'locked' : ''}`}
+                      data-grade-id={grade.id}
+                      data-grade-locked={locked ? 'true' : 'false'}
+                      disabled={locked}
+                      onClick={() => getGame()?.setGrade(grade.id as GradeId)}
+                      title={locked ? grade.unlockHint : grade.rule}
+                    >
+                      <strong>{grade.sev}</strong>
+                      <small className="grade-name">{grade.name}</small>
+                      <small className="grade-hint">{locked ? grade.unlockHint : grade.rule}</small>
                     </button>
                   );
                 })}
@@ -880,6 +906,12 @@ export default function Home() {
                 </div>
               </div>
             )}
+            {snap && (
+              <div className="pause-grade" data-pause-grade="true">
+                <div className="pause-grade-title">{snap.gradeSev} · {snap.gradeName}</div>
+                <div className="pause-grade-rule" data-pause-grade-rule="true">Правило: {snap.gradeRule}</div>
+              </div>
+            )}
             {takenDeals.length > 0 && (
               <div className="pause-deals" data-pause-deals="true">
                 <div className="pause-deals-title">Заключённые сделки</div>
@@ -969,6 +1001,12 @@ export default function Home() {
             <div className="modal-tag lime-tag">BUILD PASSED · {snap.victoryWave}/{snap.victoryWave} ВОЛН ПРОЙДЕНО</div>
             <h2>ПРОД ЖИВ!</h2>
             <p className="modal-sub">Ты пережил пятничный релиз, победил Легаси и заслужил выходные. Или бесконечный хардкор.</p>
+            {snap.victoryGoal && (
+              <div className={`victory-goal victory-goal-${snap.victoryGoal.kind}`} data-victory-goal="true">
+                <strong>{snap.victoryGoal.title}</strong>
+                <span>{snap.victoryGoal.detail}</span>
+              </div>
+            )}
             <div className="stats-grid">
               {statCards(snap).map((c) => (
                 <div key={c.label} className={`stat-tile accent-${c.accent}`}><small>{c.label}</small><strong>{c.value}</strong></div>
