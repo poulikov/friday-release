@@ -62,11 +62,15 @@ const fail = (msg) => {
 const assert = (cond, msg) => { if (!cond) fail(msg); };
 
 const STAGE_BY_WAVE = {
-  1: { id: "dev", name: "Dev / Local", hud: "1/4 · Dev / Local", rule: "Просторная пустая арена", range: "волны 1–3" },
-  4: { id: "staging", name: "Staging / QA", hud: "2/4 · Staging / QA", rule: "Стойки-укрытия и сканер автотестов", range: "волны 4–6" },
-  7: { id: "preprod", name: "Pre-Prod / Canary", hud: "3/4 · Pre-Prod / Canary", rule: "Конвейеры и отключаемые секторы", range: "волны 7–9" },
-  10: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 10+" },
-  11: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 10+" },
+  1: { id: "dev", name: "Dev / Local", hud: "1/4 · Dev / Local", rule: "Просторная пустая арена", range: "волны 1–5" },
+  5: { id: "dev", name: "Dev / Local", hud: "1/4 · Dev / Local", rule: "Просторная пустая арена", range: "волны 1–5" },
+  6: { id: "staging", name: "Staging / QA", hud: "2/4 · Staging / QA", rule: "Стойки-укрытия и сканер автотестов", range: "волны 6–10" },
+  10: { id: "staging", name: "Staging / QA", hud: "2/4 · Staging / QA", rule: "Стойки-укрытия и сканер автотестов", range: "волны 6–10" },
+  11: { id: "preprod", name: "Pre-Prod / Canary", hud: "3/4 · Pre-Prod / Canary", rule: "Конвейеры и отключаемые секторы", range: "волны 11–15" },
+  15: { id: "preprod", name: "Pre-Prod / Canary", hud: "3/4 · Pre-Prod / Canary", rule: "Конвейеры и отключаемые секторы", range: "волны 11–15" },
+  16: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16+" },
+  20: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16+" },
+  21: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16+" },
 };
 const GATE_HINT = "Забеги в один из шлюзов";
 const K_NULL = 0;
@@ -149,6 +153,7 @@ const debug = {
   startConveyor: () => page.evaluate(() => window.__gameDebug.startConveyor()),
   openGates: () => page.evaluate(() => window.__gameDebug.openGatePhase()),
   enterGate: (id) => page.evaluate((gate) => window.__gameDebug.enterGate(gate), id),
+  continueEndless: () => page.evaluate(() => window.__gameDebug.continueEndless()),
   openDeal: (id) => page.evaluate((deal) => window.__gameDebug.openDealUpgrade(deal), id),
   triggerIncident: (type) => page.evaluate((t) => window.__gameDebug.triggerIncident(t), type),
   completeIncident: () => page.evaluate(() => window.__gameDebug.completeIncident()),
@@ -373,7 +378,7 @@ async function spawnRegularEnemy(x, z) {
 
 // --- Wave/stage mapping, themes, empty Dev arena ---
 await debug.start();
-for (const wave of [1, 4, 7, 10, 11]) {
+for (const wave of [1, 5, 6, 10, 11, 15, 16, 20, 21]) {
   await debug.jump(wave);
   const expected = STAGE_BY_WAVE[wave];
   await waitForTheme(expected.id);
@@ -384,6 +389,7 @@ for (const wave of [1, 4, 7, 10, 11]) {
   assert(stage.appliedThemeId === expected.id, `wave ${wave} theme should be ${expected.id}, got ${stage.appliedThemeId}`);
   assert(hud.stageHudLabel === expected.hud, `wave ${wave} HUD label should be ${expected.hud}, got ${hud.stageHudLabel}`);
   assert(hud.stageRule === expected.rule, `wave ${wave} rule mismatch: ${hud.stageRule}`);
+  assert(hud.stageWaveRange === expected.range, `wave ${wave} range should be ${expected.range}, got ${hud.stageWaveRange}`);
   const label = await page.locator("[data-hud-stage-label='true']").textContent();
   assert(label === expected.hud, `DOM HUD stage label mismatch on wave ${wave}: ${label}`);
 }
@@ -392,6 +398,8 @@ await debug.jump(1);
 await waitForTheme("dev");
 let hud = await debug.hud();
 let runtime = await readRuntime();
+assert(hud.victoryWave === 20, `campaign HUD should use victory wave 20, got ${hud.victoryWave}`);
+assert(((await page.locator(".hud-wave strong").textContent()) ?? "").includes("ВОЛНА 1/20"), "HUD should show ВОЛНА 1/20");
 assert((await debug.covers()).length === 0, "Dev arena should have no cover obstacles");
 assert(envKinds(hud).length === 0, `Dev arena should have no environment objects, got ${JSON.stringify(hud.environmentObjects)}`);
 assert(runtime.rackCount === 0 && runtime.columnCount === 0, "Dev should hide rack and column meshes");
@@ -402,7 +410,7 @@ runtime = await readRuntime();
 assert(runtime.px > -4, `Dev player should walk freely across the empty arena, px=${runtime.px}`);
 
 // --- Staging covers, bullets, scanner ---
-await debug.jump(4);
+await debug.jump(6);
 await waitForTheme("staging");
 hud = await debug.hud();
 let covers = await debug.covers();
@@ -422,7 +430,7 @@ runtime = await readRuntime();
 assert(!coverHits(rack, runtime.px, runtime.pz, PLAYER_RADIUS - 0.05), `player should not pass through a Staging rack, pos=${runtime.px.toFixed(2)},${runtime.pz.toFixed(2)}`);
 assert(Math.hypot(runtime.px - rack.x, runtime.pz - rack.z) > 1.1, "player should be pushed out of the Staging rack");
 
-await debug.jump(4);
+await debug.jump(6);
 await enableDamageMode();
 await debug.setHp(100, 100);
 const outerX = rack.x + (rack.x / rackLen) * 4.2;
@@ -435,7 +443,7 @@ await waitUntil(async () => (await debug.gate()).eBulletCount === 0, 2000, "enem
 hud = await debug.hud();
 assert(hud.hp === 100, `enemy bullet should not reach the player behind a rack, hp=${hud.hp}`);
 
-await debug.jump(4);
+await debug.jump(6);
 await debug.setPlayer(inwardX, inwardZ);
 await spawnTank(outerX, outerZ);
 const hpBeforeShot = (await debug.combat()).enemies[0]?.hp;
@@ -450,7 +458,7 @@ await waitUntil(async () => {
 }, 5000, "player shot through Staging rack");
 await debug.lockFire(true);
 
-await debug.jump(4);
+await debug.jump(6);
 await enableDamageMode();
 await debug.setHp(100, 100);
 await debug.startScanner();
@@ -466,7 +474,7 @@ await page.waitForTimeout(280);
 hud = await debug.hud();
 assert(hud.hp === hpAfterScanner, `scanner should hit only once per pass, hp=${hud.hp}`);
 
-await debug.jump(4);
+await debug.jump(6);
 await enableDamageMode();
 await debug.setHp(100, 100);
 await debug.startScanner();
@@ -502,10 +510,10 @@ assert(hud.hp === 100, `dash through the scanner should keep HP, hp=${hud.hp}`);
 await disableDamageMode();
 
 // Stage change removes previous objects
-await debug.jump(4);
+await debug.jump(6);
 await waitForTheme("staging");
 assert((await debug.covers()).length === 4, "setup: staging racks before leaving the stage");
-await debug.jump(7);
+await debug.jump(11);
 await waitForTheme("preprod");
 hud = await debug.hud();
 runtime = await readRuntime();
@@ -514,7 +522,7 @@ assert(runtime.rackCount === 0, "Staging rack mesh should hide on Pre-Prod");
 assert(!envKinds(hud).includes("rack"), "Pre-Prod HUD must not keep Staging racks");
 
 // --- Pre-Prod conveyors and disabled sectors ---
-await debug.jump(7);
+await debug.jump(11);
 await waitForTheme("preprod");
 hud = await debug.hud();
 assert(envKinds(hud).filter((kind) => kind === "conveyor").length === 2, `Pre-Prod should expose 2 conveyor lanes, got ${JSON.stringify(hud.environmentObjects)}`);
@@ -553,7 +561,7 @@ const afterFlipPush = await readRuntime();
 const dxFlip = afterFlipPush.px - beforeFlipPush.px;
 assert(Math.sign(dxFlip) === flipped.dir, `conveyor should reverse after the timer, dir=${flipped.dir} dx=${dxFlip}`);
 
-await debug.jump(7);
+await debug.jump(11);
 await enableDamageMode();
 await debug.setHp(100, 100);
 await setInvuln(0);
@@ -571,9 +579,9 @@ hud = await debug.hud();
 assert(Math.abs((100 - hud.hp) - SECTOR_DAMAGE) < 0.2, `active sector should deal ${SECTOR_DAMAGE} damage, hp=${hud.hp}`);
 await disableDamageMode();
 
-await debug.jump(7);
+await debug.jump(11);
 assert(envKinds(await debug.hud()).includes("conveyor"), "setup: Pre-Prod conveyors before Production");
-await debug.jump(10);
+await debug.jump(16);
 await waitForTheme("prod");
 hud = await debug.hud();
 runtime = await readRuntime();
@@ -593,13 +601,13 @@ await holdToward(column.x / colLen, column.z / colLen, 1100);
 runtime = await readRuntime();
 assert(!coverHits(column, runtime.px, runtime.pz, PLAYER_RADIUS - 0.05), `player should not pass through a Production column, pos=${runtime.px.toFixed(2)},${runtime.pz.toFixed(2)}`);
 
-await debug.jump(11);
+await debug.jump(21);
 await waitForTheme("prod");
-assert((await debug.stage()).id === "prod", "endless wave 11 should stay on prod");
+assert((await debug.stage()).id === "prod", "endless wave 21 should stay on prod");
 assert((await debug.covers()).length === 4, "endless Production should keep 4 columns");
 
 // --- Gate opening order ---
-for (const wave of [3, 6, 9]) {
+for (const wave of [5, 10, 15]) {
   await debug.start();
   const opened = await openGatesAfterWave(wave);
   assert(opened.gates.some((g) => g.id === "urgentPatch") && opened.gates.some((g) => g.id === "coffeeRoom"), `wave ${wave} should open both gates`);
@@ -609,28 +617,40 @@ for (const wave of [3, 6, 9]) {
 }
 
 await debug.start();
-await debug.jump(10);
+await debug.jump(20);
 await debug.clearWave();
-await waitUntil(async () => (await debug.deals()).state === "victory", 2500, "victory after wave 10");
+await waitUntil(async () => (await debug.deals()).state === "victory", 2500, "victory after wave 20");
 gateSnap = await debug.gate();
-assert(gateSnap.gatePhase === false && gateSnap.gates.length === 0, "wave 10 victory must not open gates");
-assert((await debug.hud()).gatePhase === false, "HUD must not report a gate phase after wave 10");
+assert(gateSnap.gatePhase === false && gateSnap.gates.length === 0, "wave 20 victory must not open gates");
+assert((await debug.hud()).gatePhase === false, "HUD must not report a gate phase after wave 20");
+assert((await page.locator(".victory-card .modal-tag").textContent())?.includes("20/20 ВОЛН ПРОЙДЕНО"), "victory screen should report 20/20 waves");
+
+await debug.continueEndless();
+await waitForUpgrade();
+await pickRegular();
+await waitForGatePhase();
+gateSnap = await debug.gate();
+assert(gateSnap.wave === 20 && gateSnap.stageId === "prod", `continuing after victory should open gates on wave 20, got ${JSON.stringify({ wave: gateSnap.wave, stage: gateSnap.stageId })}`);
+await debug.enterGate("coffeeRoom");
+await waitForPlaying();
+assert((await debug.stage()).id === "prod" && (await debug.stage()).wave === 21, "endless continuation should start wave 21 on Production");
+assert((await debug.hud()).endless === true, "continuation after victory should enter endless mode");
 
 await debug.start();
-await debug.jump(12);
+await debug.jump(25);
 await debug.clearWave();
 await waitForUpgrade();
 await pickRegular();
 await waitForGatePhase();
 gateSnap = await debug.gate();
-assert(gateSnap.wave === 12 && gateSnap.stageId === "prod", `endless wave 12 should open gates on prod, got ${JSON.stringify({ wave: gateSnap.wave, stage: gateSnap.stageId })}`);
-assert(gateSnap.gates.length === 2, "endless wave 12 should open two gates");
+assert(gateSnap.wave === 25 && gateSnap.stageId === "prod", `endless wave 25 should open gates on prod, got ${JSON.stringify({ wave: gateSnap.wave, stage: gateSnap.stageId })}`);
+assert(gateSnap.gates.length === 2, "endless wave 25 should open two gates");
 await debug.enterGate("coffeeRoom");
 await waitForPlaying();
-assert((await debug.stage()).id === "prod" && (await debug.stage()).wave === 13, "after wave 12 gates the run should continue on prod wave 13");
+assert((await debug.stage()).id === "prod" && (await debug.stage()).wave === 26, "after wave 25 gates the run should continue on prod wave 26");
 
 await debug.start();
-await debug.jump(6);
+await debug.jump(10);
 await debug.clearWave();
 await waitForUpgrade();
 await debug.openDeal("prodCredit");
@@ -642,10 +662,10 @@ await waitUntil(async () => (await debug.deals()).creditUpgradePicksRemaining ==
 assert((await debug.gate()).gatePhase === false, "gates must still wait after the first credit pick");
 await pickRegular();
 await waitForGatePhase();
-assert((await debug.gate()).wave === 6, "gates should open after both credit picks on wave 6");
+assert((await debug.gate()).wave === 10, "gates should open after both credit picks on wave 10");
 
 await debug.start();
-await debug.jump(3);
+await debug.jump(5);
 await debug.triggerIncident("service");
 await debug.completeIncident();
 await debug.clearWave();
@@ -656,10 +676,10 @@ await waitUntil(async () => (await debug.deals()).bonusUpgradePick === true, 250
 assert((await debug.gate()).gatePhase === false, "gates must wait until the service bonus pick finishes");
 await pickRegular();
 await waitForGatePhase();
-assert((await debug.gate()).wave === 3, "gates should open after the bonus pick on wave 3");
+assert((await debug.gate()).wave === 5, "gates should open after the bonus pick on wave 5");
 
 await debug.start();
-await debug.jump(6);
+await debug.jump(10);
 await debug.triggerIncident("service");
 await debug.completeIncident();
 await debug.clearWave();
@@ -678,13 +698,13 @@ await waitForGatePhase();
 
 // --- Gate effects ---
 await debug.start();
-await debug.jump(4);
+await debug.jump(6);
 const baselineEnemy = await spawnRegularEnemy(6, 0);
-assert(baselineEnemy?.hp > 0, "baseline enemy should spawn on wave 4");
+assert(baselineEnemy?.hp > 0, "baseline enemy should spawn on wave 6");
 const baselineHp = baselineEnemy.hp;
 
 await debug.start();
-await openGatesAfterWave(3);
+await openGatesAfterWave(5);
 await debug.enterGate("urgentPatch");
 await waitForUpgrade();
 hud = await debug.hud();
@@ -694,7 +714,7 @@ assert((await page.locator("[data-deal-card='true']").count()) === 0, "urgent pa
 assert(hud.nextWaveOpensGates === false, "urgent patch extra pick should not forecast another gate phase");
 await pickRegular();
 await waitForPlaying();
-assert((await debug.stage()).wave === 4 && (await debug.stage()).id === "staging", "after urgent patch the next stage wave should start");
+assert((await debug.stage()).wave === 6 && (await debug.stage()).id === "staging", "after urgent patch the next stage wave should start");
 assert((await debug.gate()).activeGateEffect === "urgentPatch", "urgent patch effect should stay active on the next stage");
 await page.evaluate(() => window.__gameDebug.holdWaveSpawns());
 await page.evaluate(() => window.__gameDebug.clearEnemies());
@@ -704,7 +724,7 @@ assert(Math.abs(patchedEnemy.hp / baselineHp - 1.15) < 0.03, `urgent patch HP mu
 
 await debug.start();
 await debug.setHp(22, 100);
-await openGatesAfterWave(3);
+await openGatesAfterWave(5);
 await debug.setHp(22);
 await debug.enterGate("coffeeRoom");
 await waitForPlaying();
@@ -726,7 +746,7 @@ assert(hud.freeReroll === false, "free reroll should be consumed after use");
 assert(hud.rerollCost === 15, `free reroll must not raise the paid reroll cost, cost=${hud.rerollCost}`);
 
 await debug.start();
-await openGatesAfterWave(3);
+await openGatesAfterWave(5);
 gateSnap = await debug.gate();
 assert(gateSnap.gateTimer > 24 && gateSnap.gateTimer <= 25, `gate timer should start at 25s, got ${gateSnap.gateTimer}`);
 const leftGate = gateSnap.gates.find((g) => g.x < 0);
@@ -740,13 +760,13 @@ assert(gateSnap.selectedGate === leftGate.id, `timeout should pick the nearest g
 
 // --- UI: labels, HUD hint, forecast, pause ---
 await debug.start();
-await debug.jump(3);
+await debug.jump(5);
 await debug.clearWave();
 await waitForUpgrade();
 hud = await debug.hud();
-assert(hud.nextWaveThreats.some((item) => item.text === STAGE_BY_WAVE[4].rule), `upgrade forecast should mention the next stage rule, got ${JSON.stringify(hud.nextWaveThreats)}`);
+assert(hud.nextWaveThreats.some((item) => item.text === STAGE_BY_WAVE[6].rule), `upgrade forecast should mention the next stage rule, got ${JSON.stringify(hud.nextWaveThreats)}`);
 assert((await page.locator("[data-forecast-gates='true']").count()) === 1, "upgrade screen should forecast gates after the pick");
-assert((await page.locator(".forecast-chip").allTextContents()).some((text) => text.includes(STAGE_BY_WAVE[4].rule)), "forecast chips should include the Staging rule");
+assert((await page.locator(".forecast-chip").allTextContents()).some((text) => text.includes(STAGE_BY_WAVE[6].rule)), "forecast chips should include the Staging rule");
 await pickRegular();
 await waitForGatePhase();
 await waitUntil(async () => ((await page.locator("[data-hud-hint='true']").textContent()) ?? "").includes(GATE_HINT), 2000, "gate hint in HUD");
@@ -774,7 +794,7 @@ assert((await debug.gate()).gateTimer < pausedGateTimer - 0.15, "gate timer shou
 await debug.enterGate("coffeeRoom");
 await waitForPlaying();
 
-await debug.jump(4);
+await debug.jump(6);
 await debug.startScanner();
 await waitUntil(async () => (await debug.gate()).scannerPhase === "warn", 1500, "scanner warn before pause");
 await debug.pause();
@@ -791,7 +811,7 @@ await page.waitForTimeout(350);
 runtime = await readRuntime();
 assert(runtime.scannerTimer < pausedScannerTimer - 0.12 || runtime.scannerPhase !== "warn", "scanner timer should resume after pause");
 
-await debug.jump(7);
+await debug.jump(11);
 await debug.startSector(2);
 await waitUntil(async () => (await debug.gate()).sectorPhase === "warn", 1500, "sector warn before pause");
 await debug.startConveyor();
@@ -805,7 +825,7 @@ assert(Math.abs(runtime.sectorTimer - pausedSectorTimer) < 0.001, `paused sector
 assert(runtime.conveyorTimers.every((timer, i) => Math.abs(timer - pausedConveyorTimers[i]) < 0.001), `paused conveyor timers moved from ${pausedConveyorTimers} to ${runtime.conveyorTimers}`);
 await debug.pause();
 
-await debug.jump(4);
+await debug.jump(6);
 await debug.enterGate("urgentPatch");
 await waitForUpgrade();
 await pickRegular();
@@ -818,7 +838,7 @@ await captureShot("stage_pause_desktop.png");
 await debug.pause();
 
 // --- Restart and menu reset ---
-await debug.jump(7);
+await debug.jump(11);
 await debug.openGates();
 await debug.enterGate("urgentPatch");
 await waitForUpgrade();
@@ -835,7 +855,7 @@ assert((await debug.covers()).length === 0 && envKinds(hud).length === 0, "resta
 assert(gateSnap.gatePhase === false && gateSnap.gates.length === 0, "restart should clear gates");
 assert(gateSnap.activeGateEffect == null && gateSnap.freeReroll === false, "restart should clear gate effects");
 
-await debug.jump(10);
+await debug.jump(16);
 await debug.openGates();
 await debug.enterGate("coffeeRoom");
 await waitForPlaying();
@@ -850,7 +870,7 @@ assert((await page.locator("[data-hud-stage='true']").count()) === 0, "stage HUD
 await debug.start();
 await page.setViewportSize({ width: 390, height: 844 });
 await page.waitForTimeout(250);
-await debug.jump(4);
+await debug.jump(6);
 await waitForTheme("staging");
 await waitUntil(async () => (await page.locator("[data-hud-stage-label='true']").count()) === 1, 2000, "mobile HUD stage label");
 let mobile = await overflowX();
@@ -866,7 +886,7 @@ if (boxes.vitals && boxes.stage) {
 }
 await captureShot("stage_hud_mobile.png");
 
-await debug.jump(3);
+await debug.jump(5);
 await debug.clearWave();
 await waitForUpgrade();
 mobile = await overflowX();

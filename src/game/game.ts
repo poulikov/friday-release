@@ -811,6 +811,8 @@ export class FridayGame {
   private aimAngle = 0;
   private fireCd = 0;
   private debugFireLocked = false;
+  private lastPlayerShotDamage = 0;
+  private debugSingleVolley = false;
   private shotCounter = 0;
   private invuln = 0;
   private dashTimer = 0;
@@ -1491,7 +1493,7 @@ export class FridayGame {
     const stageThreats = this.forecastStageThreats(w);
     if (w % 5 === 0) {
       return dealThreats.concat(stageThreats).concat([
-        { text: w >= 15 ? 'БОСС: Монолит Продакшна + миньоны' : w >= 10 ? 'БОСС: Король Техдолга + миньоны' : 'БОСС: Легаси-Монолит', fresh: true },
+        { text: w >= 20 ? 'БОСС: Техдолг Продакшна + миньоны' : w >= 15 ? 'БОСС: Монолит Продакшна + миньоны' : w >= 10 ? 'БОСС: Король Техдолга + миньоны' : 'БОСС: Легаси-Монолит', fresh: true },
       ]);
     }
     const list: { text: string; fresh: boolean }[] = [];
@@ -1637,6 +1639,7 @@ export class FridayGame {
     this.maxCombo = 0;
     this.killsTotal = 0;
     this.shotsFired = 0;
+    this.lastPlayerShotDamage = 0;
     this.runTime = 0;
     this.upgrades = {};
     this.resetEvolutions();
@@ -2430,7 +2433,18 @@ export class FridayGame {
 
   debugLockFire(locked: boolean): void {
     this.debugFireLocked = locked;
+    this.debugSingleVolley = false;
     this.fireCd = locked ? 999 : 0;
+  }
+
+  debugClearLastPlayerShotDamage(): void {
+    this.lastPlayerShotDamage = 0;
+  }
+
+  debugArmSingleVolley(): void {
+    this.debugFireLocked = false;
+    this.debugSingleVolley = true;
+    this.fireCd = 0;
   }
 
   debugUnlockAllWeapons(): void {
@@ -2528,6 +2542,7 @@ export class FridayGame {
     equippedWeapon: WeaponId;
     activeEvolution: EvolutionId | null;
     bulletCount: number;
+    lastPlayerShotDamage: number;
     bullets: { x: number; z: number; vx: number; vz: number; style: number; pierce: number; isBranch: boolean; canBranch: boolean; volleyId: number; fromDrone: boolean; damage: number }[];
     enemies: { kind: number; x: number; z: number; hp: number; freezeTimer: number; radius: number }[];
     burningZones: { x: number; z: number; radius: number; life: number; tickCd: number }[];
@@ -2544,6 +2559,7 @@ export class FridayGame {
       equippedWeapon: this.career.data.equippedWeapon,
       activeEvolution: this.debugEvolutionSnapshot().active,
       bulletCount: this.bullets.length,
+      lastPlayerShotDamage: this.lastPlayerShotDamage,
       bullets: this.bullets.map((b) => ({
         x: b.x,
         z: b.z,
@@ -2918,7 +2934,7 @@ export class FridayGame {
     this.covers = coversForStage(this.stageId);
     this.resetEnvironmentHazards();
     this.syncCoverMeshes();
-    if (this.stageId === 'preprod' && this.wave >= 7 && !this.gatePhase) {
+    if (this.stageId === 'preprod' && this.wave >= getStage('preprod').startWave && !this.gatePhase) {
       this.announceNewThreat(
         'conveyor',
         'НОВАЯ УГРОЗА: КОНВЕЙЕР',
@@ -3925,6 +3941,7 @@ export class FridayGame {
   }
 
   private bossNameForWave(wave: number): string {
+    if (wave >= 20) return 'Техдолг Продакшна';
     if (wave >= 15) return 'Монолит Продакшна';
     if (wave >= 10) return 'Король Техдолга';
     return 'Легаси-Монолит';
@@ -5043,6 +5060,7 @@ export class FridayGame {
       this.shotsFired++;
       const volleyId = this.allocPlayerVolleyId();
       const dmg = w.baseDamage * Math.pow(1.28, dmgLvl) * this.careerDamageMul * this.playerProjectileDamageMul();
+      this.lastPlayerShotDamage = dmg;
       const bSpeed = w.projSpeed * (1 + 0.12 * dmgLvl);
       const muzzleX = this.px + Math.sin(targetAngle) * 1.35;
       const muzzleZ = this.pz + Math.cos(targetAngle) * 1.35;
@@ -5087,6 +5105,11 @@ export class FridayGame {
       }
       this.gunRecoil = 1;
       this.audio.sfx('shoot');
+      if (this.debugSingleVolley) {
+        this.debugSingleVolley = false;
+        this.debugFireLocked = true;
+        this.fireCd = 999;
+      }
     }
 
     // Orbiting ducks damage & knockback
@@ -5664,7 +5687,15 @@ export class FridayGame {
       this.pipelineLastBulletUid = 0;
       this.pipelineHitUids.clear();
     } else if (this.incidentType === 'deploy') {
-      const spots = pickDeployArtifactPoints(this.rand, this.vents, undefined, undefined, undefined, undefined, (x, z) => this.coverBlocked(x, z));
+      const spots = pickDeployArtifactPoints(
+        this.rand,
+        this.vents,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (x, z) => this.coverBlocked(x, z) || Math.hypot(x - this.px, z - this.pz) <= DEPLOY_COLLECT_RADIUS + 0.6,
+      );
       this.incidentArtifacts = spots.map((spot) => ({ x: spot.x, z: spot.z, collected: false }));
       if (spots[0]) {
         this.incidentSpawnX = spots[0].x;

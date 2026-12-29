@@ -367,7 +367,7 @@ export default function Home() {
             </h1>
             <p className="title-lead">
               Ты — девопс-бот на ночном деплое. Закидывай баги клавишами, прокачивай арсенал и переживи{' '}
-              <strong>10 волн</strong> до босса Техдолга.
+              <strong>20 волн</strong> до босса Техдолга.
             </p>
 
             <div className="difficulty-block">
@@ -966,7 +966,7 @@ export default function Home() {
         <div className="screen-layer modal-backdrop victory-backdrop">
           <section className="modal-card end-card victory-card">
             {snap.isNewBest && <div className="record-ribbon"><Trophy size={16} /> НОВЫЙ РЕКОРД!</div>}
-            <div className="modal-tag lime-tag">BUILD PASSED · 10/10 ВОЛН ПРОЙДЕНО</div>
+            <div className="modal-tag lime-tag">BUILD PASSED · {snap.victoryWave}/{snap.victoryWave} ВОЛН ПРОЙДЕНО</div>
             <h2>ПРОД ЖИВ!</h2>
             <p className="modal-sub">Ты пережил пятничный релиз, победил Легаси и заслужил выходные. Или бесконечный хардкор.</p>
             <div className="stats-grid">

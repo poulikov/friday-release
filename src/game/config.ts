@@ -26,7 +26,7 @@ export const MAX_BULLETS = 120;
 export const MAX_ENEMY_BULLETS = 140;
 export const MAX_PICKUPS = 130;
 export const MAX_PARTICLES = 340;
-export const VICTORY_WAVE = 10;
+export const VICTORY_WAVE = 20;
 
 /** Boss anti-oneshot: diminishing returns, volley cap, sliding DPS limit, damage floor. */
 export const BOSS_VOLLEY_HIT_MUL = [1, 0.7, 0.5, 0.4] as const;
@@ -120,9 +120,17 @@ export const WAVE_TITLES: string[] = [
   'Прод на кофеине и молитвах',
   'Мёрж в main в 23:58',
   'Аудит безопасности пошёл не по плану',
-  'ФИНАЛ: Техдолг наносит ответный удар',
-  'Пострелизный синдром',
-  'Воскресенье отменяется',
+  'БОСС: Король Техдолга наносит ответный удар',
+  'Канарейка без страховки',
+  'Фича-флаг не отозвался',
+  'Роллбэк застрял в пайплайне',
+  'Канареечный контур трещит',
+  'БОСС: Монолит Продакшна',
+  'Production, 18:00',
+  'Алерт разбудил дежурного',
+  'Постмортем пишется сам',
+  'Последний хотфикс до выходных',
+  'ФИНАЛ: Техдолг Продакшна',
 ];
 
 export type UpgradeKey =
