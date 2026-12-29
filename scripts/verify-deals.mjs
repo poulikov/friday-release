@@ -101,6 +101,7 @@ let fireLocked = true;
 const debug = {
   deals: () => page.evaluate(() => window.__gameDebug.deals()),
   combat: () => page.evaluate(() => window.__gameDebug.combat()),
+  clearLastShot: () => page.evaluate(() => window.__gameDebug.clearLastPlayerShotDamage()),
   incident: () => page.evaluate(() => window.__gameDebug.incident()),
   start: async () => {
     await page.evaluate(() => window.__gameDebug.startRun());
@@ -160,7 +161,8 @@ async function waitUntil(predicate, timeoutMs, label) {
   }
   const snap = await debug.deals().catch(() => null);
   const combat = await debug.combat().catch(() => null);
-  fail(`timeout waiting for ${label}; deals=${JSON.stringify(snap)} combat=${JSON.stringify(combat && { state: combat.state, bullets: combat.bulletCount, enemies: combat.enemies?.length ?? 0, weapon: combat.equippedWeapon, px: combat.px, pz: combat.pz })}`);
+  const shotsFired = await page.evaluate(() => window.__fridayGame?.snapshot?.().stats?.shotsFired ?? null).catch(() => null);
+  fail(`timeout waiting for ${label}; deals=${JSON.stringify(snap)} combat=${JSON.stringify(combat && { state: combat.state, bullets: combat.bulletCount, enemies: combat.enemies, weapon: combat.equippedWeapon, px: combat.px, pz: combat.pz, shotsFired })}`);
 }
 
 async function captureShot(name) {
@@ -221,33 +223,36 @@ async function collectPickup(kind, value = 15) {
 }
 
 async function playerBulletDamage() {
+  // Read the damage recorded at fire time. A live bullet is a race on slow CI:
+  // macro shots can spawn, hit, and disappear within one or two long frames.
+  const targetZ = 16;
   await debug.lockFire(true);
+  await debug.holdSpawns();
   await debug.setPlayer(0, 0);
   let spawned = null;
   for (let attempt = 0; attempt < 8; attempt++) {
     await debug.clearEnemies();
-    spawned = await debug.spawn(K_NULL, 0, 7);
+    spawned = await debug.spawn(K_NULL, 0, targetZ);
     if (spawned) break;
   }
   assert(spawned, "failed to spawn a target for the projectile damage check");
   await debug.setEnemyHp(0, TANK_HP);
-  await debug.setEnemyPos(0, 0, 7);
+  await debug.setEnemyPos(0, 0, targetZ);
   await waitUntil(async () => (await debug.combat()).enemies.length > 0, 2500, "projectile target spawned");
+  await debug.clearLastShot();
   await debug.lockFire(false);
-  const combat = await waitUntil(async () => {
+  const damage = await waitUntil(async () => {
     await debug.lockFire(false);
     if ((await debug.combat()).enemies.length === 0) {
-      await debug.spawn(K_NULL, 0, 7);
+      await debug.spawn(K_NULL, 0, targetZ);
+      await debug.setEnemyHp(0, TANK_HP);
+      await debug.setEnemyPos(0, 0, targetZ);
     }
-    await debug.setEnemyPos(0, 0, 7);
-    await debug.setEnemyHp(0, TANK_HP);
-    const current = await debug.combat();
-    const shot = current.bullets.find((bullet) => !bullet.fromDrone && bullet.damage > 0);
-    return shot ? current : false;
+    const shotDamage = (await debug.combat()).lastPlayerShotDamage;
+    return shotDamage > 0 ? shotDamage : false;
   }, 8000, "player projectile");
   await debug.lockFire(true);
-  const shot = combat.bullets.find((bullet) => !bullet.fromDrone && bullet.damage > 0);
-  return shot.damage;
+  return damage;
 }
 
 async function waitDashReady() {

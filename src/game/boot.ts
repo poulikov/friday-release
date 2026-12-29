@@ -84,6 +84,8 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     equipWeapon: (id: WeaponId) => current?.equipWeapon(id),
     continueEndless: () => current?.continueEndless(),
     lockFire: (locked: boolean) => current?.debugLockFire(locked),
+    clearLastPlayerShotDamage: () => current?.debugClearLastPlayerShotDamage(),
+    armSingleVolley: () => current?.debugArmSingleVolley(),
     unlockAllWeapons: () => current?.debugUnlockAllWeapons(),
     spawnEnemyAt: (kind: number, x: number, z: number) => current?.debugSpawnEnemyAt(kind, x, z),
     setEnemyHp: (index: number, hp: number) => current?.debugSetEnemyHp(index, hp),
