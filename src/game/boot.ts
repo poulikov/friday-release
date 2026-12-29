@@ -4,6 +4,7 @@ import type { DealId } from './deals';
 import type { EvolutionId } from './evolutions';
 import { FridayGame } from './game';
 import type { GradeId } from './grades';
+import type { RoleId } from './roles';
 import type { GateId, StageId } from './stages';
 
 declare global {
@@ -54,6 +55,10 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     selectGrade: (id: GradeId | string) => current?.debugSelectGrade(id),
     grades: () => current?.debugGradeSnapshot(),
     recordGradeVictory: (id?: GradeId | string) => current?.debugRecordGradeVictory(id),
+    unlockRole: (id: RoleId | string) => current?.debugUnlockRole(id),
+    selectRole: (id: RoleId | string) => current?.debugSelectRole(id),
+    role: () => current?.debugRoleSnapshot(),
+    currentRole: () => current?.debugRoleSnapshot(),
     incident: () => current?.debugIncidentSnapshot(),
     setIncidentsAuto: (enabled: boolean) => current?.debugSetIncidentsAutoEnabled(enabled),
     scheduleIncident: (type?: 'service' | 'pipeline' | 'deploy') => current?.debugScheduleIncident(type),

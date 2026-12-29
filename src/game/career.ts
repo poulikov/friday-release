@@ -12,8 +12,15 @@ import {
   nextGradeId,
   type GradeId,
 } from './grades';
+import {
+  DEFAULT_ROLE,
+  ROLE_ID_SET,
+  isRoleId,
+  type RoleId,
+} from './roles';
 
 export type { GradeId };
+export type { RoleId };
 
 export type WeaponId = 'macro' | 'laser' | 'plasma' | 'void' | 'rail';
 
@@ -319,6 +326,8 @@ export interface CareerData {
   selectedGrade: GradeId;
   gradeMedals: GradeId[];
   bestLoop: number;
+  unlockedRoles: RoleId[];
+  selectedRole: RoleId;
 }
 
 export interface MeritProgressView {
@@ -355,6 +364,8 @@ export interface CareerView {
   selectedGrade: GradeId;
   gradeMedals: GradeId[];
   bestLoop: number;
+  unlockedRoles: RoleId[];
+  selectedRole: RoleId;
 }
 
 const STORAGE_KEY = 'fridayRelease.career.v1';
@@ -363,6 +374,7 @@ const WEAPON_IDS = new Set<string>(WEAPONS.map((w) => w.id));
 const MERIT_IDS = new Set<string>(MERITS.map((m) => m.id));
 const THREAT_IDS = new Set<string>(['k4', 'k5', 'k6', 'vent', 'scanner', 'sector', 'conveyor']);
 const GRADE_IDS_ALLOWED = GRADE_ID_SET;
+const ROLE_IDS_ALLOWED = ROLE_ID_SET;
 
 const MAX_XP = 1_000_000_000_000;
 const MAX_COUNTER = 1_000_000_000;
@@ -404,6 +416,8 @@ function defaultCareer(): CareerData {
     selectedGrade: DEFAULT_GRADE,
     gradeMedals: [],
     bestLoop: 1,
+    unlockedRoles: [DEFAULT_ROLE],
+    selectedRole: DEFAULT_ROLE,
   };
 }
 
@@ -462,7 +476,17 @@ export function sanitizeCareer(input: unknown): CareerData {
     selectedGrade: DEFAULT_GRADE,
     gradeMedals: sanitizeIdList<GradeId>(input.gradeMedals, GRADE_IDS_ALLOWED),
     bestLoop: sanitizeNonNegInt(input.bestLoop, base.bestLoop, 1, MAX_LOOP),
+    unlockedRoles: sanitizeIdList<RoleId>(input.unlockedRoles, ROLE_IDS_ALLOWED),
+    selectedRole: DEFAULT_ROLE,
   };
+
+  if (!data.unlockedRoles.includes(DEFAULT_ROLE)) data.unlockedRoles.unshift(DEFAULT_ROLE);
+
+  if (isRoleId(input.selectedRole) && data.unlockedRoles.includes(input.selectedRole)) {
+    data.selectedRole = input.selectedRole;
+  } else {
+    data.selectedRole = DEFAULT_ROLE;
+  }
 
   if (isGradeId(input.selectedGrade) && isGradeUnlocked(input.selectedGrade, data.maxUnlockedGrade)) {
     data.selectedGrade = input.selectedGrade;
@@ -663,6 +687,8 @@ export class CareerStore {
       selectedGrade: this.data.selectedGrade,
       gradeMedals: [...this.data.gradeMedals],
       bestLoop: this.data.bestLoop,
+      unlockedRoles: [...this.data.unlockedRoles],
+      selectedRole: this.data.selectedRole,
     };
   }
 
@@ -704,6 +730,26 @@ export class CareerStore {
     }
     this.save();
     return { newlyUnlocked, medalAwarded };
+  }
+
+  isRoleOpen(id: RoleId): boolean {
+    return isRoleId(id) && (id === DEFAULT_ROLE || this.data.unlockedRoles.includes(id));
+  }
+
+  selectRole(id: RoleId): boolean {
+    if (!this.isRoleOpen(id)) return false;
+    this.data.selectedRole = id;
+    this.save();
+    return true;
+  }
+
+  unlockRole(id: RoleId): boolean {
+    if (!isRoleId(id)) return false;
+    if (!Array.isArray(this.data.unlockedRoles)) this.data.unlockedRoles = [DEFAULT_ROLE];
+    if (this.data.unlockedRoles.includes(id)) return false;
+    this.data.unlockedRoles.push(id);
+    this.save();
+    return true;
   }
 
   resetCareer(): void {

@@ -208,7 +208,72 @@ button:focus-visible,
 }
 
 .grade-block {
+  margin-bottom: 12px;
+}
+
+.role-block {
   margin-bottom: 16px;
+}
+
+.role-options {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.role-btn {
+  min-height: 78px;
+  padding: 8px 8px 7px;
+  text-align: left;
+  border-radius: 10px;
+  background: rgba(22, 40, 60, 0.8);
+  border: 1px solid rgba(120, 170, 200, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.role-btn strong {
+  font: 700 12px var(--font-display);
+  color: var(--cream);
+}
+
+.role-btn .role-perk,
+.role-btn .role-tradeoff {
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--muted);
+}
+
+.role-btn .role-tradeoff {
+  color: #ffb3bd;
+}
+
+.role-btn:hover:not(:disabled) {
+  border-color: var(--cyan);
+}
+
+.role-btn.active {
+  border-color: var(--lime);
+  background: rgba(198, 255, 62, 0.13);
+}
+
+.role-btn.active strong {
+  color: var(--lime);
+}
+
+.role-btn.locked {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.role-btn.locked .role-perk {
+  color: var(--orange);
+}
+
+.role-btn.locked .role-tradeoff {
+  color: var(--muted);
 }
 
 .grade-options {
@@ -1648,6 +1713,64 @@ button.bar-block {
   color: var(--cream);
 }
 
+.pause-role {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(51, 230, 220, 0.08);
+  border: 1px solid rgba(51, 230, 220, 0.32);
+  text-align: left;
+}
+
+.pause-role-title {
+  font: 800 13px var(--font-display);
+  color: var(--cream);
+}
+
+.pause-role-perk,
+.pause-role-tradeoff {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pause-role-perk {
+  color: var(--lime);
+}
+
+.pause-role-tradeoff {
+  color: #ffb3bd;
+}
+
+.victory-role-unlock {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(51, 230, 220, 0.1);
+  border: 1px solid rgba(51, 230, 220, 0.38);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.victory-role-unlock-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.victory-role-unlock strong {
+  font: 800 14px var(--font-display);
+  color: var(--cyan);
+}
+
+.victory-role-unlock span {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--cream);
+}
+
 .victory-goal {
   margin: 0 0 14px;
   padding: 10px 12px;
@@ -1999,7 +2122,25 @@ button.bar-block {
   }
 
   .grade-block {
+    margin-bottom: 8px;
+  }
+
+  .role-block {
     margin-bottom: 10px;
+  }
+
+  .role-btn {
+    min-height: 64px;
+    padding: 6px 7px;
+  }
+
+  .role-btn strong {
+    font-size: 11px;
+  }
+
+  .role-btn .role-perk,
+  .role-btn .role-tradeoff {
+    font-size: 9px;
   }
 
   .grade-options {
@@ -3368,10 +3509,20 @@ button.bar-block {
     font-size: 12px;
   }
 
+  .pause-role {
+    padding: 8px 10px;
+  }
+
+  .pause-role-title {
+    font-size: 12px;
+  }
+
   .pause-stage-range,
   .pause-stage-rule,
   .pause-stage-gate,
-  .pause-grade-rule {
+  .pause-grade-rule,
+  .pause-role-perk,
+  .pause-role-tradeoff {
     font-size: 11px;
   }
 
