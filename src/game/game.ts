@@ -5,6 +5,12 @@ import { AudioSystem, type SfxName } from './audio';
 import { CareerStore, WEAPONS, getWeaponSpec, type CareerView, type WeaponId } from './career';
 import {
   ARENA_RADIUS,
+  BOSS_DAMAGE_FLOOR_RATIO,
+  BOSS_DPS_OVERFLOW_MUL,
+  BOSS_DPS_PER_SEC_RATIO,
+  BOSS_DPS_WINDOW_SEC,
+  BOSS_VOLLEY_CAP_RATIO,
+  BOSS_VOLLEY_HIT_MUL,
   COLORS,
   CRASH_LINES,
   DIFFICULTIES,
@@ -441,6 +447,26 @@ interface PlasmaVolley {
   alive: boolean;
 }
 
+interface BossDamageCalc {
+  originalDamage: number;
+  volleyId: number;
+  volleyHitIndex: number;
+  diminishingMul: number;
+  volleyCapTriggered: boolean;
+  dpsLimitTriggered: boolean;
+  finalDamage: number;
+}
+
+interface BossDpsSample {
+  t: number;
+  amount: number;
+}
+
+interface BossVolleyState {
+  hits: number;
+  damage: number;
+}
+
 interface EnemyBullet {
   x: number;
   z: number;
@@ -867,6 +893,9 @@ export class FridayGame {
   private plasmaVolleys: PlasmaVolley[] = [];
   private nextVolleyId = 1;
   private nextZoneSeq = 1;
+  private bossVolleyHits = new Map<number, BossVolleyState>();
+  private bossDpsSamples: BossDpsSample[] = [];
+  private lastBossDamageCalc: BossDamageCalc | null = null;
   private duckBlastCd = [0, 0, 0, 0];
   private onBeforeUnload = () => { this.career.save(); };
 
@@ -1415,7 +1444,7 @@ export class FridayGame {
     const stageThreats = this.forecastStageThreats(w);
     if (w % 5 === 0) {
       return dealThreats.concat(stageThreats).concat([
-        { text: w === 5 ? 'БОСС: Легаси-Монолит' : `БОСС: ${w >= 10 ? 'Король Техдолга' : 'Монолит'} + миньоны`, fresh: true },
+        { text: w >= 15 ? 'БОСС: Монолит Продакшна + миньоны' : w >= 10 ? 'БОСС: Король Техдолга + миньоны' : 'БОСС: Легаси-Монолит', fresh: true },
       ]);
     }
     const list: { text: string; fresh: boolean }[] = [];
@@ -2510,6 +2539,105 @@ export class FridayGame {
     };
   }
 
+  debugBossSnapshot(): {
+    active: boolean;
+    name: string;
+    hp: number;
+    maxHp: number;
+    wave: number;
+    gameTime: number;
+    paused: boolean;
+    nextVolleyId: number;
+    volleyCount: number;
+    dpsWindowSec: number;
+    dpsThreshold: number;
+    dpsSum: number;
+    dpsSamples: { t: number; amount: number }[];
+    lastDamage: BossDamageCalc | null;
+    nextWaveThreats: { text: string; fresh: boolean }[];
+  } {
+    return {
+      active: this.bossActive,
+      name: this.bossName,
+      hp: this.bossHp,
+      maxHp: this.bossMaxHp,
+      wave: this.wave,
+      gameTime: this.runTime,
+      paused: this._state === 'paused',
+      nextVolleyId: this.nextVolleyId,
+      volleyCount: this.bossVolleyHits.size,
+      dpsWindowSec: BOSS_DPS_WINDOW_SEC,
+      dpsThreshold: this.bossMaxHp * BOSS_DPS_PER_SEC_RATIO * BOSS_DPS_WINDOW_SEC,
+      dpsSum: this.bossDpsWindowSum(),
+      dpsSamples: this.bossDpsSamples.map((sample) => ({ t: sample.t, amount: sample.amount })),
+      lastDamage: this.lastBossDamageCalc ? { ...this.lastBossDamageCalc } : null,
+      nextWaveThreats: this.forecastWaveThreats(this.wave + 1),
+    };
+  }
+
+  debugBossName(): string {
+    return this.bossName;
+  }
+
+  debugLastBossDamage(): BossDamageCalc | null {
+    return this.lastBossDamageCalc ? { ...this.lastBossDamageCalc } : null;
+  }
+
+  debugBossDpsBuffer(): {
+    gameTime: number;
+    paused: boolean;
+    windowSec: number;
+    threshold: number;
+    sum: number;
+    samples: { t: number; amount: number }[];
+    volleyCount: number;
+    nextVolleyId: number;
+  } {
+    return {
+      gameTime: this.runTime,
+      paused: this._state === 'paused',
+      windowSec: BOSS_DPS_WINDOW_SEC,
+      threshold: this.bossMaxHp * BOSS_DPS_PER_SEC_RATIO * BOSS_DPS_WINDOW_SEC,
+      sum: this.bossDpsWindowSum(),
+      samples: this.bossDpsSamples.map((sample) => ({ t: sample.t, amount: sample.amount })),
+      volleyCount: this.bossVolleyHits.size,
+      nextVolleyId: this.nextVolleyId,
+    };
+  }
+
+  debugSetBossHp(hp: number, maxHp?: number): void {
+    if (!this.bossActive) return;
+    if (maxHp !== undefined) this.bossMaxHp = Math.max(1, maxHp);
+    this.bossHp = Math.max(0, Math.min(this.bossMaxHp, hp));
+    this.emit();
+  }
+
+  debugDamageBossVolley(hitCount: number, hitDamage: number): {
+    hits: BossDamageCalc[];
+    last: BossDamageCalc | null;
+    hp: number;
+    maxHp: number;
+  } | null {
+    if (this._state !== 'playing' && this._state !== 'paused') this.startRun();
+    if (!this.bossActive) return null;
+    const count = Math.max(0, Math.floor(hitCount));
+    const damage = Math.max(0, hitDamage);
+    const volleyId = this.allocPlayerVolleyId();
+    const hits: BossDamageCalc[] = [];
+    for (let i = 0; i < count; i++) {
+      if (!this.bossActive) break;
+      this.damageBoss(damage, this.bossX, this.bossZ, volleyId);
+      if (this.lastBossDamageCalc) hits.push({ ...this.lastBossDamageCalc });
+    }
+    this.emit();
+    return {
+      hits,
+      last: this.lastBossDamageCalc ? { ...this.lastBossDamageCalc } : null,
+      hp: this.bossHp,
+      maxHp: this.bossMaxHp,
+    };
+  }
+
   // ───────────────────────── State helpers ─────────────────────────
 
   private stateTransition(next: ScreenState): void {
@@ -2542,6 +2670,7 @@ export class FridayGame {
     for (const p of this.portals) p.active = false;
     this.bossActive = false;
     this.bossRig.root.visible = false;
+    this.resetBossAntiOneshot();
     for (const v of this.vents) v.active = false;
     this.pendingBombBlasts.length = 0;
   }
@@ -3057,6 +3186,7 @@ export class FridayGame {
     }
     this.secondWindReady = (this.upgrades.secondwind ?? 0) > 0;
     this.clearEvolutionRuntime();
+    this.resetBossAntiOneshot();
     this.beginWaveIncident();
     this.applyPendingElitePenalty();
     this.applyDealWaveStartEffects();
@@ -3656,11 +3786,107 @@ export class FridayGame {
     this.queuePortal(kind, Math.sin(ang) * 19, Math.cos(ang) * 19);
   }
 
+  private bossNameForWave(wave: number): string {
+    if (wave >= 15) return 'Монолит Продакшна';
+    if (wave >= 10) return 'Король Техдолга';
+    return 'Легаси-Монолит';
+  }
+
+  private allocPlayerVolleyId(): number {
+    return this.nextVolleyId++;
+  }
+
+  private resetBossAntiOneshot(): void {
+    this.bossVolleyHits.clear();
+    this.bossDpsSamples.length = 0;
+    this.nextVolleyId = 1;
+  }
+
+  private pruneBossDpsWindow(): void {
+    const cutoff = this.runTime - BOSS_DPS_WINDOW_SEC;
+    let drop = 0;
+    while (drop < this.bossDpsSamples.length && this.bossDpsSamples[drop].t <= cutoff) drop++;
+    if (drop > 0) this.bossDpsSamples.splice(0, drop);
+  }
+
+  private bossDpsWindowSum(): number {
+    this.pruneBossDpsWindow();
+    let sum = 0;
+    for (const sample of this.bossDpsSamples) sum += sample.amount;
+    return sum;
+  }
+
+  private bossVolleyHitMul(hitIndex: number): number {
+    if (hitIndex <= 1) return BOSS_VOLLEY_HIT_MUL[0];
+    if (hitIndex === 2) return BOSS_VOLLEY_HIT_MUL[1];
+    if (hitIndex === 3) return BOSS_VOLLEY_HIT_MUL[2];
+    return BOSS_VOLLEY_HIT_MUL[3];
+  }
+
+  private resolveBossDamage(originalDamage: number, volleyId: number): BossDamageCalc {
+    const original = Math.max(0, originalDamage);
+    let damage = original;
+    let volleyHitIndex = 0;
+    let diminishingMul = 1;
+    let volleyCapTriggered = false;
+    let dpsLimitTriggered = false;
+
+    if (original > 0 && volleyId > 0) {
+      let volley = this.bossVolleyHits.get(volleyId);
+      if (!volley) {
+        volley = { hits: 0, damage: 0 };
+        this.bossVolleyHits.set(volleyId, volley);
+      }
+      volley.hits += 1;
+      volleyHitIndex = volley.hits;
+      diminishingMul = this.bossVolleyHitMul(volleyHitIndex);
+      damage = original * diminishingMul;
+
+      const cap = this.bossMaxHp * BOSS_VOLLEY_CAP_RATIO;
+      const remaining = Math.max(0, cap - volley.damage);
+      if (damage > remaining) {
+        damage = remaining;
+        volleyCapTriggered = true;
+      }
+    }
+
+    if (original > 0) {
+      const windowSum = this.bossDpsWindowSum();
+      const threshold = this.bossMaxHp * BOSS_DPS_PER_SEC_RATIO * BOSS_DPS_WINDOW_SEC;
+      if (windowSum + damage > threshold) {
+        const room = Math.max(0, threshold - windowSum);
+        const overflow = damage - room;
+        damage = room + overflow * BOSS_DPS_OVERFLOW_MUL;
+        dpsLimitTriggered = true;
+      }
+      const floor = original * BOSS_DAMAGE_FLOOR_RATIO;
+      if (damage < floor) damage = floor;
+    } else {
+      damage = 0;
+    }
+
+    if (volleyId > 0) {
+      const volley = this.bossVolleyHits.get(volleyId);
+      if (volley) volley.damage += damage;
+    }
+
+    return {
+      originalDamage: original,
+      volleyId,
+      volleyHitIndex,
+      diminishingMul,
+      volleyCapTriggered,
+      dpsLimitTriggered,
+      finalDamage: damage,
+    };
+  }
+
   private spawnBoss(ox?: number, oz?: number): void {
     const diff = DIFFICULTIES[this.difficulty];
     this.bossActive = true;
     this.bossSpawned = true;
-    this.bossName = this.wave >= 10 ? 'Король Техдолга' : this.wave >= 15 ? 'Монолит Продакшна' : 'Легаси-Монолит';
+    this.bossName = this.bossNameForWave(this.wave);
+    this.resetBossAntiOneshot();
     this.bossMaxHp = (720 + this.wave * 210) * diff.hpMul;
     if (this.activeGateEffect === 'urgentPatch') this.bossMaxHp *= URGENT_PATCH_HP_MUL;
     if (this.takenDeals.has('prodCredit') && this.wave === this.prodCreditPaybackAt) {
@@ -3694,14 +3920,18 @@ export class FridayGame {
     this.showBanner(`ВНИМАНИЕ: ${this.bossName.toUpperCase()}`, 'Читай телеграфы · Рывок сквозь линию удара · Хотфикс чистит снаряды', 'coral', 3.8);
   }
 
-  private damageBoss(amount: number, hitX: number, hitZ: number): void {
+  private damageBoss(amount: number, hitX: number, hitZ: number, volleyId = 0): void {
     if (!this.bossActive) return;
-    this.bossHp -= amount;
+    const calc = this.resolveBossDamage(amount, volleyId);
+    this.lastBossDamageCalc = calc;
+    if (calc.finalDamage > 0) this.bossDpsSamples.push({ t: this.runTime, amount: calc.finalDamage });
+    this.bossHp -= calc.finalDamage;
     this.bossHitFlash = 0.1;
     this.spawnBurst(hitX, 2.2, hitZ, 3, 0xc6ff3e, 6);
     if (this.bossHp <= 0) {
       this.bossActive = false;
       this.bossRig.root.visible = false;
+      this.resetBossAntiOneshot();
       this.killsTotal++;
       this.career.bump('bossesKilled');
       this.awardXp(140);
@@ -3726,7 +3956,7 @@ export class FridayGame {
     }
   }
 
-  private spawnBullet(x: number, z: number, angle: number, speed: number, damage: number, isRocket: boolean, fromDrone: boolean, style = 0, pierce = 0, splash = 0, ignoreShield = false, lifeOverride = 0): Bullet | null {
+  private spawnBullet(x: number, z: number, angle: number, speed: number, damage: number, isRocket: boolean, fromDrone: boolean, style = 0, pierce = 0, splash = 0, ignoreShield = false, lifeOverride = 0, volleyId = 0): Bullet | null {
     if (this.bullets.length >= MAX_BULLETS) return null;
     const b = this.bulletPool.pop();
     if (!b) return null;
@@ -3747,7 +3977,7 @@ export class FridayGame {
     b.isRocket = isRocket;
     b.fromDrone = fromDrone;
     b.spin = this.rand() * 6;
-    b.volleyId = 0;
+    b.volleyId = fromDrone ? 0 : volleyId;
     b.volleyIndex = 0;
     b.canBranch = false;
     b.branchedMask = 0;
@@ -4498,6 +4728,7 @@ export class FridayGame {
       this.fireCd = 1 / (w.baseRate * Math.pow(1.2, frLvl));
       this.shotCounter++;
       this.shotsFired++;
+      const volleyId = this.allocPlayerVolleyId();
       const dmg = w.baseDamage * Math.pow(1.28, dmgLvl) * this.careerDamageMul * this.playerProjectileDamageMul();
       const bSpeed = w.projSpeed * (1 + 0.12 * dmgLvl);
       const muzzleX = this.px + Math.sin(targetAngle) * 1.35;
@@ -4511,7 +4742,7 @@ export class FridayGame {
         const tracing = w.id === 'rail' && this.isWeaponEvolutionActive('rail');
         for (let i = 0; i < lanes; i++) {
           const off = (i - (lanes - 1) / 2) * spacing;
-          const beam = this.spawnBullet(muzzleX + perpX * off, muzzleZ + perpZ * off, targetAngle, bSpeed, dmg, false, false, w.style, w.pierce, 0, true, w.life);
+          const beam = this.spawnBullet(muzzleX + perpX * off, muzzleZ + perpZ * off, targetAngle, bSpeed, dmg, false, false, w.style, w.pierce, 0, true, w.life, volleyId);
           if (beam && tracing) beam.canBranch = true;
         }
       } else if (w.id === 'macro' && this.isWeaponEvolutionActive('macro')) {
@@ -4519,7 +4750,7 @@ export class FridayGame {
         const count = Math.max(AUTOCOMPLETE_SHOT_COUNT, fanCount);
         for (let i = 0; i < count; i++) {
           const a = (i / count) * Math.PI * 2;
-          this.spawnBullet(this.px + Math.sin(a) * 1.35, this.pz + Math.cos(a) * 1.35, a, bSpeed, dmg, false, false, w.style, w.pierce, w.splash, w.ignoreShield, w.life);
+          this.spawnBullet(this.px + Math.sin(a) * 1.35, this.pz + Math.cos(a) * 1.35, a, bSpeed, dmg, false, false, w.style, w.pierce, w.splash, w.ignoreShield, w.life, volleyId);
         }
       } else {
         const count = w.id === 'plasma'
@@ -4528,10 +4759,10 @@ export class FridayGame {
             ? Math.min(3, 1 + Math.floor(multLvl / 2))
             : Math.min(5, 1 + multLvl);
         const canary = w.id === 'plasma' && this.isWeaponEvolutionActive('plasma');
-        const volley = canary ? this.beginPlasmaVolley() : null;
+        const volley = canary ? this.beginPlasmaVolley(volleyId) : null;
         for (let i = 0; i < count; i++) {
           const a = targetAngle + (i - (count - 1) / 2) * w.spread;
-          const shot = this.spawnBullet(muzzleX, muzzleZ, a, bSpeed, dmg, false, false, w.style, w.pierce, w.splash, w.ignoreShield, w.life);
+          const shot = this.spawnBullet(muzzleX, muzzleZ, a, bSpeed, dmg, false, false, w.style, w.pierce, w.splash, w.ignoreShield, w.life, volleyId);
           if (shot && volley) this.attachPlasmaVolleyBullet(volley, shot, i);
         }
         if (volley && volley.remaining <= 0) this.finishPlasmaVolley(volley);
@@ -4539,7 +4770,7 @@ export class FridayGame {
 
       const rocketLvl = this.upgrades.rockets ?? 0;
       if (rocketLvl > 0 && this.shotCounter % Math.max(4, 9 - rocketLvl) === 0) {
-        this.spawnBullet(muzzleX, muzzleZ, targetAngle, bSpeed * 0.82, 21 * Math.pow(1.28, dmgLvl) * (2.2 + rocketLvl * 0.6) * this.playerProjectileDamageMul(), true, false);
+        this.spawnBullet(muzzleX, muzzleZ, targetAngle, bSpeed * 0.82, 21 * Math.pow(1.28, dmgLvl) * (2.2 + rocketLvl * 0.6) * this.playerProjectileDamageMul(), true, false, 0, 0, 0, false, 0, volleyId);
       }
       this.gunRecoil = 1;
       this.audio.sfx('shoot');
@@ -4706,7 +4937,7 @@ export class FridayGame {
             this.explodeSplash(b);
             consumed = true;
           } else {
-            this.damageBoss(b.damage, b.x, b.z);
+            this.damageBoss(b.damage, b.x, b.z, b.volleyId);
             this.audio.sfx('hit');
             if (b.pierce > 0) b.pierce--;
             else consumed = true;
@@ -4785,7 +5016,7 @@ export class FridayGame {
     this.canaryFlameMesh.count = 0;
   }
 
-  private beginPlasmaVolley(): PlasmaVolley | null {
+  private beginPlasmaVolley(id = 0): PlasmaVolley | null {
     let slot: PlasmaVolley | null = null;
     for (const volley of this.plasmaVolleys) {
       if (!volley.alive) {
@@ -4795,7 +5026,7 @@ export class FridayGame {
     }
     if (!slot) slot = this.plasmaVolleys[0] ?? null;
     if (!slot) return null;
-    slot.id = this.nextVolleyId++;
+    slot.id = id > 0 ? id : this.nextVolleyId++;
     slot.remaining = 0;
     slot.placed = false;
     slot.firstUid = 0;
@@ -4943,11 +5174,11 @@ export class FridayGame {
       const sz = this.pz + Math.cos(a) * 2.5;
       if (this.distPointToSegment(sx, sz, b.prevX, b.prevZ, b.x, b.z) > RAIL_BRANCH_RANGE) continue;
       b.branchedMask |= bit;
-      this.spawnRailBranches(sx, sz, b.damage);
+      this.spawnRailBranches(sx, sz, b.damage, b.volleyId);
     }
   }
 
-  private spawnRailBranches(sx: number, sz: number, damage: number): void {
+  private spawnRailBranches(sx: number, sz: number, damage: number, volleyId = 0): void {
     const picked: { x: number; z: number }[] = [];
     for (let n = 0; n < RAIL_BRANCH_COUNT; n++) {
       let best = RAIL_BRANCH_TARGET_RANGE * RAIL_BRANCH_TARGET_RANGE;
@@ -4975,7 +5206,7 @@ export class FridayGame {
       if (!found) break;
       picked.push({ x: bx, z: bz });
       const ang = Math.atan2(bx - sx, bz - sz);
-      const branch = this.spawnBullet(sx, sz, ang, 68, damage, false, false, 4, 999, 0, true, 0.85);
+      const branch = this.spawnBullet(sx, sz, ang, 68, damage, false, false, 4, 999, 0, true, 0.85, volleyId);
       if (branch) {
         branch.isBranch = true;
         branch.canBranch = false;
@@ -4997,7 +5228,7 @@ export class FridayGame {
       }
     }
     if (this._state === 'playing' && this.bossActive && Math.hypot(this.bossX - b.x, this.bossZ - b.z) < radius + 2.5) {
-      this.damageBoss(b.damage * 0.7, b.x, b.z);
+      this.damageBoss(b.damage * 0.7, b.x, b.z, b.volleyId);
     }
     if (this._state === 'playing' && this.pipelineNodeActive() && Math.hypot(this.incidentSpawnX - b.x, this.incidentSpawnZ - b.z) < radius + PIPELINE_NODE_RADIUS) {
       this.damagePipelineNode(b.damage, b.x, b.z);
@@ -5017,7 +5248,7 @@ export class FridayGame {
       }
     }
     if (this._state === 'playing' && this.bossActive && Math.hypot(this.bossX - b.x, this.bossZ - b.z) < r + 2.5) {
-      this.damageBoss(b.damage * 0.8, b.x, b.z);
+      this.damageBoss(b.damage * 0.8, b.x, b.z, b.volleyId);
     }
     if (this._state === 'playing' && this.pipelineNodeActive() && Math.hypot(this.incidentSpawnX - b.x, this.incidentSpawnZ - b.z) < r + PIPELINE_NODE_RADIUS) {
       this.damagePipelineNode(b.damage, b.x, b.z);
