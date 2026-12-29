@@ -3821,9 +3821,9 @@ export class FridayGame {
       this.career.bump('totalWins');
       if (!this.endless) {
         const result = this.career.recordCampaignVictory(this.runGrade);
-        this.victoryGoal = buildVictoryGoal(result.newlyUnlocked, this.career.data.gradeMedals);
+        this.victoryGoal = buildVictoryGoal(result.newlyUnlocked, this.career.data.gradeMedals, this.runGrade);
       } else {
-        this.victoryGoal = buildVictoryGoal(null, this.career.data.gradeMedals);
+        this.victoryGoal = buildVictoryGoal(null, this.career.data.gradeMedals, this.runGrade);
       }
     }
     this.awardXp(400);

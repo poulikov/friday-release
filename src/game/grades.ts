@@ -126,13 +126,25 @@ export interface VictoryGoalView {
   detail: string;
 }
 
-export function buildVictoryGoal(newlyUnlocked: GradeId | null, medals: readonly string[]): VictoryGoalView {
+export function buildVictoryGoal(
+  newlyUnlocked: GradeId | null,
+  medals: readonly string[],
+  playedGrade: GradeId = DEFAULT_GRADE,
+): VictoryGoalView {
   if (newlyUnlocked) {
     const grade = getGrade(newlyUnlocked);
     return {
       kind: 'unlocked',
       title: `Открыт грейд ${grade.sev}: ${grade.name}`,
       detail: grade.rule,
+    };
+  }
+  const allCleared = playedGrade === 'sev1' || GRADES.every((grade) => medals.includes(grade.id));
+  if (allCleared) {
+    return {
+      kind: 'complete',
+      title: 'Все грейды пройдены',
+      detail: 'Продолжи смену в бесконечном режиме.',
     };
   }
   const next = GRADES.find((grade) => !medals.includes(grade.id));
