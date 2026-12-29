@@ -196,6 +196,7 @@ import {
   URGENT_PATCH_SPAWN_INTERVAL_MUL,
   conveyorPush,
   coversForStage,
+  bossNameForWave,
   firstScannerDelayForWave,
   gateHudEffectLabel,
   gatePauseEffectLabel,
@@ -205,6 +206,13 @@ import {
   isGateId,
   isStageId,
   lerpStageTheme,
+  localWaveForWave,
+  loopDamageMul,
+  loopForWave,
+  loopHpMul,
+  loopHudLabel,
+  loopReleaseName,
+  loopSpawnIntervalMul,
   nearestGate,
   nextStageAfterWave,
   pickDisabledSector,
@@ -220,6 +228,7 @@ import {
   stageOrdinal,
   stageWaveRangeLabel,
   steerAroundCovers,
+  waveForLoopLocal,
   type ConveyorLane,
   type CoverObstacle,
   type GateId,
@@ -309,6 +318,9 @@ export interface HudSnapshot {
   dashPct: number; // 0 = ready, 1 = full cooldown remaining
   wave: number;
   waveTitle: string;
+  loop: number;
+  localWave: number;
+  loopLabel: string;
   victoryWave: number;
   waveProgress: number;
   killsInWave: number;
@@ -1328,7 +1340,9 @@ export class FridayGame {
 
   snapshot(): HudSnapshot {
     const dashMax = this.dashMaxCooldown();
-    const waveTitle = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, this.wave - 1)] ?? `Ночь после релиза №${this.wave}`;
+    const localWave = localWaveForWave(this.wave);
+    const loop = loopForWave(this.wave);
+    const waveTitle = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, localWave - 1)] ?? `Ночь после релиза №${this.wave}`;
     const grade = getGrade(this.activeGrade());
     return {
       state: this._state,
@@ -1351,6 +1365,9 @@ export class FridayGame {
       dashPct: this.dashCharges > 0 || this.dashCooldown <= 0 ? 0 : Math.min(1, this.dashCooldown / dashMax),
       wave: this.wave,
       waveTitle,
+      loop,
+      localWave,
+      loopLabel: loopHudLabel(loop),
       victoryWave: VICTORY_WAVE,
       waveProgress: this.waveQuota > 0 ? Math.min(1, this.killsInWave / this.waveQuota) : 0,
       killsInWave: this.killsInWave,
@@ -1530,8 +1547,9 @@ export class FridayGame {
     const dealThreats = this.forecastDealThreats(w);
     const stageThreats = this.forecastStageThreats(w);
     if (w % 5 === 0) {
+      const boss = bossNameForWave(w);
       return dealThreats.concat(stageThreats).concat([
-        { text: w >= 20 ? 'БОСС: Техдолг Продакшна + миньоны' : w >= 15 ? 'БОСС: Монолит Продакшна + миньоны' : w >= 10 ? 'БОСС: Король Техдолга + миньоны' : 'БОСС: Легаси-Монолит', fresh: true },
+        { text: localWaveForWave(w) >= 20 ? `БОСС: ${boss} + миньоны` : localWaveForWave(w) >= 10 ? `БОСС: ${boss} + миньоны` : `БОСС: ${boss}`, fresh: true },
       ]);
     }
     const list: { text: string; fresh: boolean }[] = [];
@@ -1773,6 +1791,8 @@ export class FridayGame {
 
   backToTitle(): void {
     this.clearWorld();
+    this.wave = 1;
+    this.endless = false;
     this.setupTitleScene();
     this.snapPrevState();
     this.audio.stopMusic();
@@ -1873,6 +1893,8 @@ export class FridayGame {
     transitionActive: boolean;
     transitionProgress: number;
     wave: number;
+    loop: number;
+    localWave: number;
   } {
     const stage = getStage(this.stageId);
     const progress = this.stageTransitionActive
@@ -1888,7 +1910,30 @@ export class FridayGame {
       transitionActive: this.stageTransitionActive,
       transitionProgress: progress,
       wave: this.wave,
+      loop: loopForWave(this.wave),
+      localWave: localWaveForWave(this.wave),
     };
+  }
+
+  debugLoopSnapshot(): {
+    loop: number;
+    localWave: number;
+    wave: number;
+    endless: boolean;
+    loopLabel: string;
+  } {
+    const loop = loopForWave(this.wave);
+    return {
+      loop,
+      localWave: localWaveForWave(this.wave),
+      wave: this.wave,
+      endless: this.endless,
+      loopLabel: loopHudLabel(loop),
+    };
+  }
+
+  debugJumpToLoopWave(loop: number, localWave: number): void {
+    this.debugJumpToWave(waveForLoopLocal(loop, localWave));
   }
 
   debugJumpToWave(n: number): void {
@@ -1897,7 +1942,7 @@ export class FridayGame {
     this.pendingBanners = [];
     this.clearActiveThreats();
     this.wave = Math.max(1, Math.floor(n));
-    this.endless = n > VICTORY_WAVE;
+    this.endless = this.wave > VICTORY_WAVE;
     this.resetIncidentRunState();
     this.clearGateRuntime(true);
     this.prepareWave();
@@ -3283,7 +3328,8 @@ export class FridayGame {
     this.audio.setIntensity(Math.min(1, 0.18 + this.wave * 0.07), false);
     this.audio.sfx('wave');
     const title = isBossWave(this.wave) ? `БОСС · ВОЛНА ${this.wave}` : `ВОЛНА ${this.wave}`;
-    const sub = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, this.wave - 1)] ?? 'Серверная ночь продолжается';
+    const localWave = localWaveForWave(this.wave);
+    const sub = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, localWave - 1)] ?? 'Серверная ночь продолжается';
     const tone = isBossWave(this.wave) ? 'coral' : 'lime';
     if (this.bannerTimer > 0.15 || this.pendingBanners.length > 0) {
       this.pendingBanners.push({ title, sub, tone });
@@ -3398,6 +3444,7 @@ export class FridayGame {
     this.syncEnvironmentToStage();
     this.clearGateRuntime(false);
     this.career.noteMax('bestWaveEver', this.wave);
+    this.career.noteMax('bestLoop', loopForWave(this.wave));
     this.checkCareerMerits();
     this.ventSpawnTimer = this.ventIntervalForWave(Math.max(5.5, 9.5 - this.wave * 0.25));
     this.killsInWave = 0;
@@ -3804,8 +3851,21 @@ export class FridayGame {
       this.triggerVictory();
       return;
     }
-    this.showBanner(`ВОЛНА ${this.wave} ЗАЧИЩЕНА!`, `Бонус +${bonus} · Передышка и выбор апгрейда`, 'lime', 2.4);
+    const loopCleared = this.endless && localWaveForWave(this.wave) === 20;
+    if (loopCleared) this.completeEndlessLoop();
+    const loopBonus = loopCleared ? ' · цикл закрыт, +800 XP карьеры' : '';
+    this.showBanner(`ВОЛНА ${this.wave} ЗАЧИЩЕНА!`, `Бонус +${bonus}${loopBonus} · Передышка и выбор апгрейда`, 'lime', 2.4);
     this.openUpgradeSelection();
+  }
+
+  /** Endless loop clear: career XP only. Campaign wins, grades, and medals stay untouched. */
+  private completeEndlessLoop(): void {
+    const loop = loopForWave(this.wave);
+    const bonusXp = 800;
+    this.awardXp(bonusXp);
+    this.career.noteMax('bestLoop', loop);
+    this.career.save();
+    this.runUnlocks.push(`${loopReleaseName(loop)} закрыт · +${bonusXp} XP`);
   }
 
   private triggerVictory(): void {
@@ -3821,9 +3881,14 @@ export class FridayGame {
       this.career.bump('totalWins');
       if (!this.endless) {
         const result = this.career.recordCampaignVictory(this.runGrade);
-        this.victoryGoal = buildVictoryGoal(result.newlyUnlocked, this.career.data.gradeMedals, this.runGrade);
+        this.victoryGoal = buildVictoryGoal(
+          result.newlyUnlocked,
+          this.career.data.gradeMedals,
+          this.runGrade,
+          !result.medalAwarded,
+        );
       } else {
-        this.victoryGoal = buildVictoryGoal(null, this.career.data.gradeMedals, this.runGrade);
+        this.victoryGoal = buildVictoryGoal(null, this.career.data.gradeMedals, this.runGrade, true);
       }
     }
     this.awardXp(400);
@@ -3869,6 +3934,7 @@ export class FridayGame {
     }
     this.career.noteMax('maxScoreEver', s);
     this.career.noteMax('bestWaveEver', this.wave);
+    this.career.noteMax('bestLoop', loopForWave(this.wave));
     this.career.save();
     this.checkCareerMerits();
   }
@@ -3948,7 +4014,7 @@ export class FridayGame {
     const e = this.enemyPool.pop();
     if (!e) return null;
     const diff = DIFFICULTIES[this.difficulty];
-    const hpScale = (1 + (this.wave - 1) * 0.21) * diff.hpMul * (this.activeGateEffect === 'urgentPatch' ? URGENT_PATCH_HP_MUL : 1);
+    const hpScale = (1 + (this.wave - 1) * 0.21) * diff.hpMul * this.loopHpMultiplier() * (this.activeGateEffect === 'urgentPatch' ? URGENT_PATCH_HP_MUL : 1);
     const baseHps = [28, 24, 74, 36, 96, 54, 58];
     const baseSpds = [5.3, 4.8, 3.2, 4.2, 3.7, 4.0, 3.5];
     const baseDmgs = [12, 18, 20, 12, 20, 14, 8];
@@ -3972,7 +4038,7 @@ export class FridayGame {
     e.hp = e.maxHp;
     e.radius = (radii[kind] ?? 1) * (isMini ? 0.65 : 1) * (e.champion ? 1.2 : 1);
     e.speed = ((baseSpds[kind] ?? 4) + this.wave * 0.11) * diff.speedMul * (isMini ? 1.38 : 1);
-    e.damage = (baseDmgs[kind] ?? 12) * diff.dmgMul * (isMini ? 0.7 : 1) * (e.champion ? 1.2 : 1);
+    e.damage = (baseDmgs[kind] ?? 12) * diff.dmgMul * this.loopDamageMultiplier() * (isMini ? 0.7 : 1) * (e.champion ? 1.2 : 1);
     e.angle = Math.atan2(this.px - x, this.pz - z);
     e.prevAngle = e.angle;
     e.state = this._state === 'title' ? 99 : 0;
@@ -4075,10 +4141,27 @@ export class FridayGame {
   }
 
   private bossNameForWave(wave: number): string {
-    if (wave >= 20) return 'Техдолг Продакшна';
-    if (wave >= 15) return 'Монолит Продакшна';
-    if (wave >= 10) return 'Король Техдолга';
-    return 'Легаси-Монолит';
+    return bossNameForWave(wave);
+  }
+
+  private currentLoop(): number {
+    return loopForWave(this.wave);
+  }
+
+  private loopHpMultiplier(): number {
+    return loopHpMul(this.currentLoop());
+  }
+
+  private loopDamageMultiplier(): number {
+    return loopDamageMul(this.currentLoop());
+  }
+
+  private loopSpawnMultiplier(): number {
+    return loopSpawnIntervalMul(this.currentLoop());
+  }
+
+  private enemyShotDamage(base: number): number {
+    return base * DIFFICULTIES[this.difficulty].dmgMul * this.loopDamageMultiplier();
   }
 
   private allocPlayerVolleyId(): number {
@@ -4189,26 +4272,24 @@ export class FridayGame {
   }
 
   private fireBossRing(angleOffset: number, includeAimedFan: boolean): void {
-    const diff = DIFFICULTIES[this.difficulty];
     const count = 16 + Math.min(12, this.wave);
     const off = this.ambientTime + angleOffset;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + off;
       const sp = 9.5 + this.wave * 0.12;
-      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * sp, Math.cos(a) * sp, 12 * diff.dmgMul, true);
+      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * sp, Math.cos(a) * sp, this.enemyShotDamage(12), true);
     }
     if (includeAimedFan) this.fireBossAimedFan();
     this.audio.sfx('shoot');
   }
 
   private fireBossAimedFan(): void {
-    const diff = DIFFICULTIES[this.difficulty];
     const dxp = this.px - this.bossX;
     const dzp = this.pz - this.bossZ;
     const aimA = Math.atan2(dxp, dzp);
     for (let f = -2; f <= 2; f++) {
       const a = aimA + f * 0.16;
-      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, 14 * diff.dmgMul, true);
+      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, this.enemyShotDamage(14), true);
     }
   }
 
@@ -4301,7 +4382,7 @@ export class FridayGame {
     this.bossSpawned = true;
     this.bossName = this.bossNameForWave(this.wave);
     this.resetBossEncounter();
-    this.bossMaxHp = (720 + this.wave * 210) * diff.hpMul;
+    this.bossMaxHp = (720 + this.wave * 210) * diff.hpMul * this.loopHpMultiplier();
     if (this.activeGateEffect === 'urgentPatch') this.bossMaxHp *= URGENT_PATCH_HP_MUL;
     if (this.takenDeals.has('prodCredit') && this.wave === this.prodCreditPaybackAt) {
       this.bossMaxHp *= PROD_CREDIT_BOSS_HP_MUL;
@@ -5348,6 +5429,7 @@ export class FridayGame {
       const minionCap = mobile ? 9 : 14;
       if (this.minionTimer <= 0) {
         this.minionTimer = Math.max(2.8, 6.0 - this.wave * 0.12)
+          * this.loopSpawnMultiplier()
           * (this.activeGateEffect === 'urgentPatch' ? URGENT_PATCH_SPAWN_INTERVAL_MUL : 1);
         if (this.enemies.length < minionCap) {
           const count = this.wave >= 10 ? 4 : 3;
@@ -5365,6 +5447,7 @@ export class FridayGame {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = (Math.max(0.44, 1.45 - this.wave * 0.1) / diff.spawnMul)
+        * this.loopSpawnMultiplier()
         * (this.activeGateEffect === 'urgentPatch' ? URGENT_PATCH_SPAWN_INTERVAL_MUL : 1);
       const mobile = window.innerWidth < 700;
       const activeCap = mobile ? Math.min(34, 14 + this.wave * 2) : Math.min(46, 16 + this.wave * 3);
@@ -6360,7 +6443,7 @@ export class FridayGame {
             for (let f = 0; f < fan; f++) {
               const a = baseA + (f - (fan - 1) / 2) * 0.26;
               const sp = 11.5 + this.wave * 0.12;
-              this.spawnEnemyBullet(e.x, e.z, Math.sin(a) * sp, Math.cos(a) * sp, 12 * DIFFICULTIES[this.difficulty].dmgMul);
+              this.spawnEnemyBullet(e.x, e.z, Math.sin(a) * sp, Math.cos(a) * sp, this.enemyShotDamage(12));
             }
             this.audio.sfx('shoot');
           }
@@ -6387,7 +6470,7 @@ export class FridayGame {
               const bz = e.z;
               this.killsInWave++;
               this.releaseEnemyAt(i);
-              this.pendingBombBlasts.push({ x: bx, z: bz, radius: 5.6, enemyDmg: 105, playerDmg: 22 * DIFFICULTIES[this.difficulty].dmgMul, bossDmg: 0.25, color: 0xff2e4c, fromPlayer: false });
+              this.pendingBombBlasts.push({ x: bx, z: bz, radius: 5.6, enemyDmg: 105, playerDmg: this.enemyShotDamage(22), bossDmg: 0.25, color: 0xff2e4c, fromPlayer: false });
               continue;
             }
           }
@@ -6412,7 +6495,7 @@ export class FridayGame {
             for (let f = 0; f < fan; f++) {
               const a = baseA + (f - (fan - 1) / 2) * 0.24;
               const sp = 10.5 + this.wave * 0.15;
-              this.spawnEnemyBullet(e.x, e.z, Math.sin(a) * sp, Math.cos(a) * sp, 11 * DIFFICULTIES[this.difficulty].dmgMul);
+              this.spawnEnemyBullet(e.x, e.z, Math.sin(a) * sp, Math.cos(a) * sp, this.enemyShotDamage(11));
             }
           }
         }
@@ -6494,7 +6577,6 @@ export class FridayGame {
     const dxp = this.px - this.bossX;
     const dzp = this.pz - this.bossZ;
     const dist = Math.hypot(dxp, dzp) || 0.001;
-    const diff = DIFFICULTIES[this.difficulty];
 
     if (this.bossIntroTimer > 0) {
       this.bossIntroTimer = Math.max(0, this.bossIntroTimer - dt);
@@ -6613,7 +6695,7 @@ export class FridayGame {
           }
           for (let i = 0; i < 10; i++) {
             const a = (i / 10) * Math.PI * 2;
-            this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 8, Math.cos(a) * 8, 10 * diff.dmgMul, true);
+            this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 8, Math.cos(a) * 8, this.enemyShotDamage(10), true);
           }
           this.maybeFireSev2Phase3Fan();
           this.bossState = 'recover';
@@ -6639,7 +6721,7 @@ export class FridayGame {
 
     // Boss body contact
     if (dist < 3.1 && this.invuln <= 0) {
-      this.damagePlayer((this.bossState === 'charge' ? 26 : 19) * diff.dmgMul, 'boss');
+      this.damagePlayer(this.enemyShotDamage(this.bossState === 'charge' ? 26 : 19), 'boss');
     }
   }
 

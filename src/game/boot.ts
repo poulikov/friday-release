@@ -34,6 +34,8 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
   };
   window.__gameDebug = {
     jumpToWave: (n: number) => current?.debugJumpToWave(n),
+    jumpToLoopWave: (loop: number, localWave: number) => current?.debugJumpToLoopWave(loop, localWave),
+    loop: () => current?.debugLoopSnapshot(),
     setStage: (id: StageId) => current?.debugSetStage(id),
     stage: () => current?.debugStageSnapshot(),
     startScanner: () => current?.debugStartScanner(),

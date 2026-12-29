@@ -518,7 +518,7 @@ button.bar-block {
 .hud-wave {
   justify-self: center;
   width: 100%;
-  max-width: 380px;
+  max-width: 460px;
   text-align: center;
 }
 
@@ -2769,6 +2769,16 @@ button.bar-block {
 
 .career-gains-box .career-mini-bar {
   max-width: none;
+}
+
+.career-loop-best {
+  margin-top: 8px;
+  font: 600 12px var(--font-mono);
+  color: var(--muted);
+}
+
+.career-loop-best strong {
+  color: var(--cyan);
 }
 
 .unlock-chips {
