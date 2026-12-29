@@ -5687,7 +5687,15 @@ export class FridayGame {
       this.pipelineLastBulletUid = 0;
       this.pipelineHitUids.clear();
     } else if (this.incidentType === 'deploy') {
-      const spots = pickDeployArtifactPoints(this.rand, this.vents, undefined, undefined, undefined, undefined, (x, z) => this.coverBlocked(x, z));
+      const spots = pickDeployArtifactPoints(
+        this.rand,
+        this.vents,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (x, z) => this.coverBlocked(x, z) || Math.hypot(x - this.px, z - this.pz) <= DEPLOY_COLLECT_RADIUS + 0.6,
+      );
       this.incidentArtifacts = spots.map((spot) => ({ x: spot.x, z: spot.z, collected: false }));
       if (spots[0]) {
         this.incidentSpawnX = spots[0].x;
