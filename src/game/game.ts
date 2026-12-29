@@ -4,6 +4,18 @@ import { Input } from './input';
 import { AudioSystem, type SfxName } from './audio';
 import { CareerStore, WEAPONS, getWeaponSpec, type CareerView, type WeaponId } from './career';
 import {
+  SEV1_ENV_DAMAGE_MUL,
+  SEV1_HEAL_MUL,
+  SEV2_BOSS_ATTACK_RATE_MUL,
+  SEV3_ELITE_FROM_WAVE,
+  SEV3_EXTRA_ELITES,
+  buildVictoryGoal,
+  getGrade,
+  isGradeId,
+  type GradeId,
+  type VictoryGoalView,
+} from './grades';
+import {
   ARENA_RADIUS,
   BOSS_CAM_PUNCH_SEC,
   BOSS_CHARGE2_WINDUP_SEC,
@@ -266,9 +278,25 @@ export interface HudDealDebt {
   active: boolean;
 }
 
+export interface HudGradeOption {
+  id: GradeId;
+  sev: string;
+  name: string;
+  rule: string;
+  unlockHint: string;
+  unlocked: boolean;
+  selected: boolean;
+}
+
 export interface HudSnapshot {
   state: ScreenState;
   difficulty: DifficultyId;
+  gradeId: GradeId;
+  gradeSev: string;
+  gradeName: string;
+  gradeRule: string;
+  grades: HudGradeOption[];
+  victoryGoal: VictoryGoalView | null;
   score: number;
   bestScore: number;
   bestWave: number;
@@ -752,6 +780,8 @@ export class FridayGame {
   // Run state
   private _state: ScreenState = 'title';
   private difficulty: DifficultyId = readDifficulty();
+  private runGrade: GradeId = 'sev4';
+  private victoryGoal: VictoryGoalView | null = null;
   private quality: 'high' | 'low' = ((): 'high' | 'low' => {
     try {
       return localStorage.getItem('fridayRelease.quality') === 'low' ? 'low' : 'high';
@@ -946,6 +976,7 @@ export class FridayGame {
     this.canvas = canvas;
     this.overlay = overlay;
     if (overlay) this.ctx2d = overlay.getContext('2d');
+    this.runGrade = this.career.data.selectedGrade;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -1298,9 +1329,16 @@ export class FridayGame {
   snapshot(): HudSnapshot {
     const dashMax = this.dashMaxCooldown();
     const waveTitle = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, this.wave - 1)] ?? `Ночь после релиза №${this.wave}`;
+    const grade = getGrade(this.activeGrade());
     return {
       state: this._state,
       difficulty: this.difficulty,
+      gradeId: grade.id,
+      gradeSev: grade.sev,
+      gradeName: grade.name,
+      gradeRule: grade.rule,
+      grades: this.hudGrades(),
+      victoryGoal: this._state === 'victory' ? this.victoryGoal : null,
       score: Math.floor(this.score),
       bestScore: Math.max(this.bestScore, Math.floor(this.score)),
       bestWave: this.bestWave,
@@ -1534,6 +1572,14 @@ export class FridayGame {
     this.emit();
   }
 
+  setGrade(id: GradeId): void {
+    if (this._state !== 'title') return;
+    if (!this.career.selectGrade(id)) return;
+    this.runGrade = id;
+    this.audio.sfx('ui');
+    this.emit();
+  }
+
   toggleMute(): void {
     this.audio.toggleMute();
     this.emit();
@@ -1581,6 +1627,8 @@ export class FridayGame {
 
   resetCareerProgress(): void {
     this.career.resetCareer();
+    this.runGrade = this.career.data.selectedGrade;
+    this.victoryGoal = null;
     this.careerDamageMul = 1;
     this.syncGunAccent();
     this.audio.sfx('ui');
@@ -1668,6 +1716,8 @@ export class FridayGame {
     this.syncGunAccent();
     this.endless = false;
     this.winCountedRun = false;
+    this.runGrade = this.career.data.selectedGrade;
+    this.victoryGoal = null;
     this.wave = 1;
     this.prepareWave();
     this.stateTransition('playing');
@@ -1739,7 +1789,7 @@ export class FridayGame {
     if (choice.kind === 'deal') this.takeDeal(choice.deal.id);
     else this.applyUpgrade(choice.upgrade.key);
     this.currentChoices = [];
-    this.hp = Math.max(UNTESTED_MIN_HP, Math.min(this.maxHp, this.hp + DEAL_PICK_HEAL));
+    this.hp = Math.max(UNTESTED_MIN_HP, Math.min(this.maxHp, this.hp + this.gradeHeal(DEAL_PICK_HEAL)));
     this.invuln = 1.2;
     this.audio.sfx(pickedDeal ? 'deal' : 'ui');
 
@@ -2013,6 +2063,45 @@ export class FridayGame {
     this.endless = false;
     if (this._state !== 'playing') this.startRun();
     this.triggerVictory();
+  }
+
+  debugUnlockGrade(id: string): void {
+    if (!isGradeId(id)) return;
+    this.career.unlockGrade(id);
+    this.emit();
+  }
+
+  debugSelectGrade(id: string): void {
+    if (!isGradeId(id)) return;
+    if (this._state !== 'title') this.backToTitle();
+    this.setGrade(id);
+  }
+
+  debugGradeSnapshot(): {
+    selected: GradeId;
+    run: GradeId;
+    maxUnlocked: GradeId;
+    medals: GradeId[];
+    grades: HudGradeOption[];
+    victoryGoal: VictoryGoalView | null;
+  } {
+    return {
+      selected: this.career.data.selectedGrade,
+      run: this.runGrade,
+      maxUnlocked: this.career.data.maxUnlockedGrade,
+      medals: [...this.career.data.gradeMedals],
+      grades: this.hudGrades(),
+      victoryGoal: this.victoryGoal,
+    };
+  }
+
+  debugRecordGradeVictory(id?: string): void {
+    if (id && isGradeId(id)) {
+      this.career.unlockGrade(id);
+      this.career.selectGrade(id);
+      this.runGrade = id;
+    }
+    this.debugForceVictory();
   }
 
   debugIncidentSnapshot(): {
@@ -2724,7 +2813,7 @@ export class FridayGame {
     if (!this.bossActive || this.bossIntroTimer <= 0) return;
     this.bossIntroTimer = 0;
     this.bossState = 'idle';
-    this.bossCd = BOSS_FIRST_ATTACK_CD;
+    this.bossCd = this.gradeBossCd(BOSS_FIRST_ATTACK_CD);
     this.emit();
   }
 
@@ -3111,7 +3200,7 @@ export class FridayGame {
         && pointHitsScannerBeam(this.px, this.pz, this.scannerBeam, PLAYER_COVER_RADIUS)
       ) {
         this.scannerHitThisPass = true;
-        this.damagePlayer(SCANNER_DAMAGE * DIFFICULTIES[this.difficulty].dmgMul, 'scanner');
+        this.damagePlayer(this.gradeEnvDamage(SCANNER_DAMAGE * DIFFICULTIES[this.difficulty].dmgMul), 'scanner');
       }
       if (this.scannerTimer <= 0) {
         this.scannerPhase = 'idle';
@@ -3153,7 +3242,7 @@ export class FridayGame {
         && sectorIndexAt(this.px, this.pz) === this.sectorIndex
       ) {
         this.sectorTickCd = SECTOR_TICK;
-        this.damagePlayer(SECTOR_DAMAGE * DIFFICULTIES[this.difficulty].dmgMul, 'sector');
+        this.damagePlayer(this.gradeEnvDamage(SECTOR_DAMAGE * DIFFICULTIES[this.difficulty].dmgMul), 'sector');
       }
       if (this.sectorTimer <= 0) {
         this.sectorPhase = 'idle';
@@ -3344,6 +3433,7 @@ export class FridayGame {
     this.beginWaveIncident();
     this.applyPendingElitePenalty();
     this.applyDealWaveStartEffects();
+    this.applyGradeWaveStartEffects();
   }
 
   private resetStageToDev(): void {
@@ -3512,6 +3602,44 @@ export class FridayGame {
       && !this.prodCreditPaybackApplied;
   }
 
+  private activeGrade(): GradeId {
+    return this._state === 'title' ? this.career.data.selectedGrade : this.runGrade;
+  }
+
+  private hudGrades(): HudGradeOption[] {
+    const selected = this.career.data.selectedGrade;
+    return (['sev4', 'sev3', 'sev2', 'sev1'] as GradeId[]).map((id) => {
+      const spec = getGrade(id);
+      return {
+        id,
+        sev: spec.sev,
+        name: spec.name,
+        rule: spec.rule,
+        unlockHint: spec.unlockHint,
+        unlocked: this.career.isGradeOpen(id),
+        selected: selected === id,
+      };
+    });
+  }
+
+  private gradeHeal(amount: number): number {
+    return this.runGrade === 'sev1' ? amount * SEV1_HEAL_MUL : amount;
+  }
+
+  private gradeEnvDamage(amount: number): number {
+    return this.runGrade === 'sev1' ? amount * SEV1_ENV_DAMAGE_MUL : amount;
+  }
+
+  private gradeBossCd(base: number): number {
+    return this.runGrade === 'sev2' ? base / SEV2_BOSS_ATTACK_RATE_MUL : base;
+  }
+
+  private applyGradeWaveStartEffects(): void {
+    if (this.runGrade !== 'sev3') return;
+    if (isBossWave(this.wave) || this.wave < SEV3_ELITE_FROM_WAVE) return;
+    for (let i = 0; i < SEV3_EXTRA_ELITES; i++) this.spawnChampionNearPlayer();
+  }
+
   private applyDealWaveStartEffects(): void {
     if (this.takenDeals.has('legacyCrutch') && isLegacyCrutchEliteWave(this.wave)) {
       for (let i = 0; i < LEGACY_CRUTCH_ELITE_COUNT; i++) this.spawnChampionNearPlayer();
@@ -3625,7 +3753,7 @@ export class FridayGame {
     const unlocked = this.tryUnlockEvolutionForUpgrade(key);
     if (key === 'maxhp') {
       this.maxHp += 25;
-      this.hp = Math.min(this.maxHp, this.hp + 35);
+      this.hp = Math.min(this.maxHp, this.hp + this.gradeHeal(35));
     }
     if (key === 'secondwind') this.secondWindReady = true;
     this.addShockwave(this.px, this.pz, 6, 0xc6ff3e, 0.45);
@@ -3691,6 +3819,12 @@ export class FridayGame {
     if (!this.winCountedRun) {
       this.winCountedRun = true;
       this.career.bump('totalWins');
+      if (!this.endless) {
+        const result = this.career.recordCampaignVictory(this.runGrade);
+        this.victoryGoal = buildVictoryGoal(result.newlyUnlocked, this.career.data.gradeMedals, this.runGrade);
+      } else {
+        this.victoryGoal = buildVictoryGoal(null, this.career.data.gradeMedals, this.runGrade);
+      }
     }
     this.awardXp(400);
     this.saveRecords();
@@ -3999,9 +4133,10 @@ export class FridayGame {
 
   private bossAttackPause(): number {
     const base = Math.max(1.15, 2.15 - this.wave * 0.03);
-    if (this.bossPhase >= 3) return base * BOSS_PHASE3_PAUSE_MUL;
-    if (this.bossPhase === 2) return base * BOSS_PHASE2_PAUSE_MUL;
-    return base;
+    let pause = base;
+    if (this.bossPhase >= 3) pause = base * BOSS_PHASE3_PAUSE_MUL;
+    else if (this.bossPhase === 2) pause = base * BOSS_PHASE2_PAUSE_MUL;
+    return this.gradeBossCd(pause);
   }
 
   private interruptBossAttack(): void {
@@ -4055,8 +4190,6 @@ export class FridayGame {
 
   private fireBossRing(angleOffset: number, includeAimedFan: boolean): void {
     const diff = DIFFICULTIES[this.difficulty];
-    const dxp = this.px - this.bossX;
-    const dzp = this.pz - this.bossZ;
     const count = 16 + Math.min(12, this.wave);
     const off = this.ambientTime + angleOffset;
     for (let i = 0; i < count; i++) {
@@ -4064,14 +4197,23 @@ export class FridayGame {
       const sp = 9.5 + this.wave * 0.12;
       this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * sp, Math.cos(a) * sp, 12 * diff.dmgMul, true);
     }
-    if (includeAimedFan) {
-      const aimA = Math.atan2(dxp, dzp);
-      for (let f = -2; f <= 2; f++) {
-        const a = aimA + f * 0.16;
-        this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, 14 * diff.dmgMul, true);
-      }
-    }
+    if (includeAimedFan) this.fireBossAimedFan();
     this.audio.sfx('shoot');
+  }
+
+  private fireBossAimedFan(): void {
+    const diff = DIFFICULTIES[this.difficulty];
+    const dxp = this.px - this.bossX;
+    const dzp = this.pz - this.bossZ;
+    const aimA = Math.atan2(dxp, dzp);
+    for (let f = -2; f <= 2; f++) {
+      const a = aimA + f * 0.16;
+      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, 14 * diff.dmgMul, true);
+    }
+  }
+
+  private maybeFireSev2Phase3Fan(): void {
+    if (this.runGrade === 'sev2' && this.bossPhase >= 3) this.fireBossAimedFan();
   }
 
   private pruneBossDpsWindow(): void {
@@ -4178,7 +4320,7 @@ export class FridayGame {
     this.prevBossX = this.bossX;
     this.prevBossZ = this.bossZ;
     this.bossState = 'idle';
-    this.bossCd = BOSS_FIRST_ATTACK_CD;
+    this.bossCd = this.gradeBossCd(BOSS_FIRST_ATTACK_CD);
     this.bossAttackIdx = 0;
     this.bossIntroTimer = BOSS_INTRO_SEC;
     this.bossPhase = 1;
@@ -4632,10 +4774,11 @@ export class FridayGame {
     if (this.hp <= 0) {
       if (this.secondWindReady) {
         this.secondWindReady = false;
-        this.hp = 35;
+        const windHeal = this.gradeHeal(35);
+        this.hp = windHeal;
         this.invuln = 2.0;
         this.hotfix = 100;
-        this.addLabel(this.px, 4.8, this.pz, 'КОСТЫЛЬ В ПРОДЕ СРАБОТАЛ! +35 HP', '#c6ff3e', 22);
+        this.addLabel(this.px, 4.8, this.pz, `КОСТЫЛЬ В ПРОДЕ СРАБОТАЛ! +${Math.round(windHeal)} HP`, '#c6ff3e', 22);
         this.addShockwave(this.px, this.pz, 12, 0xc6ff3e, 0.5);
         for (let i = this.enemies.length - 1; i >= 0; i--) {
           if (Math.hypot(this.enemies[i].x - this.px, this.enemies[i].z - this.pz) < 10) this.damageEnemyAt(i, 120, 16);
@@ -6093,7 +6236,7 @@ export class FridayGame {
             this.damageBoss(18, v.x, v.z);
           }
           if (Math.hypot(this.px - v.x, this.pz - v.z) < v.radius + 0.4) {
-            this.damagePlayer(12 * DIFFICULTIES[this.difficulty].dmgMul, 'overheat');
+            this.damagePlayer(this.gradeEnvDamage(12 * DIFFICULTIES[this.difficulty].dmgMul), 'overheat');
           }
         } else {
           v.tickCd -= dt;
@@ -6358,7 +6501,7 @@ export class FridayGame {
       this.bossAngle = Math.atan2(dxp, dzp);
       if (this.bossIntroTimer <= 0) {
         this.bossState = 'idle';
-        this.bossCd = BOSS_FIRST_ATTACK_CD;
+        this.bossCd = this.gradeBossCd(BOSS_FIRST_ATTACK_CD);
       }
     } else if (this.bossPhaseShiftTimer > 0) {
       this.bossPhaseShiftTimer = Math.max(0, this.bossPhaseShiftTimer - dt);
@@ -6398,6 +6541,7 @@ export class FridayGame {
         this.bossAngle = Math.atan2(dxp, dzp);
         if (this.bossTimer <= 0) {
           this.fireBossRing(0, true);
+          this.maybeFireSev2Phase3Fan();
           if (this.bossPhase >= 2) {
             this.bossState = 'windupRing2';
             this.bossTimer = BOSS_RING2_WINDUP_SEC;
@@ -6412,6 +6556,7 @@ export class FridayGame {
         if (this.bossTimer <= 0) {
           const count = 16 + Math.min(12, this.wave);
           this.fireBossRing(Math.PI / count, false);
+          this.maybeFireSev2Phase3Fan();
           this.bossState = 'recover';
           this.bossTimer = 0.85;
         }
@@ -6442,6 +6587,7 @@ export class FridayGame {
           }
           this.addShockwave(this.bossX, this.bossZ, 8, 0xff4b63, 0.45);
           this.shake = Math.max(this.shake, 0.6);
+          this.maybeFireSev2Phase3Fan();
           if (this.bossChargesLeft > 0) {
             this.bossChargesLeft -= 1;
             const ndx = this.px - this.bossX;
@@ -6469,6 +6615,7 @@ export class FridayGame {
             const a = (i / 10) * Math.PI * 2;
             this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 8, Math.cos(a) * 8, 10 * diff.dmgMul, true);
           }
+          this.maybeFireSev2Phase3Fan();
           this.bossState = 'recover';
           this.bossTimer = 0.7;
         }
@@ -6561,11 +6708,12 @@ export class FridayGame {
           this.tokenWallet += 1;
           this.audio.sfx('pickup');
         } else {
-          this.hp = Math.min(this.maxHp, this.hp + 20);
+          const coffeeHeal = this.gradeHeal(20);
+          this.hp = Math.min(this.maxHp, this.hp + coffeeHeal);
           this.hotfix = Math.min(100, this.hotfix + 22);
           this.career.bump('coffeesUsed');
           this.audio.sfx('coffee');
-          this.addLabel(this.px + (this.rand() - 0.5) * 3.2, 4.1 + this.rand() * 0.9, this.pz, 'КОФЕ +20 HP!', '#ffa928', 17);
+          this.addLabel(this.px + (this.rand() - 0.5) * 3.2, 4.1 + this.rand() * 0.9, this.pz, `КОФЕ +${Math.round(coffeeHeal)} HP!`, '#ffa928', 17);
           this.spawnBurst(p.x, 1.2, p.z, 12, 0xffa928, 8);
         }
         this.releasePickupAt(i);

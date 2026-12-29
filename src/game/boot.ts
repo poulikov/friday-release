@@ -3,6 +3,7 @@ import type { UpgradeKey } from './config';
 import type { DealId } from './deals';
 import type { EvolutionId } from './evolutions';
 import { FridayGame } from './game';
+import type { GradeId } from './grades';
 import type { GateId, StageId } from './stages';
 
 declare global {
@@ -47,6 +48,10 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     busy: () => current?.debugBusyScene(),
     gameOver: () => current?.debugForceGameOver(),
     victory: () => current?.debugForceVictory(),
+    unlockGrade: (id: GradeId | string) => current?.debugUnlockGrade(id),
+    selectGrade: (id: GradeId | string) => current?.debugSelectGrade(id),
+    grades: () => current?.debugGradeSnapshot(),
+    recordGradeVictory: (id?: GradeId | string) => current?.debugRecordGradeVictory(id),
     incident: () => current?.debugIncidentSnapshot(),
     setIncidentsAuto: (enabled: boolean) => current?.debugSetIncidentsAutoEnabled(enabled),
     scheduleIncident: (type?: 'service' | 'pipeline' | 'deploy') => current?.debugScheduleIncident(type),

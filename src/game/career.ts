@@ -3,6 +3,18 @@
  * Stored defensively in localStorage (browser-local, versioned).
  */
 
+import {
+  DEFAULT_GRADE,
+  GRADE_ID_SET,
+  harderGrade,
+  isGradeId,
+  isGradeUnlocked,
+  nextGradeId,
+  type GradeId,
+} from './grades';
+
+export type { GradeId };
+
 export type WeaponId = 'macro' | 'laser' | 'plasma' | 'void' | 'rail';
 
 export type BulletStyle = 0 | 1 | 2 | 3 | 4;
@@ -260,6 +272,30 @@ export const MERITS: MeritSpec[] = [
     target: 500,
     valueOf: (c) => c.totalKills,
   },
+  {
+    id: 'winSev3',
+    title: 'Эскалация',
+    desc: 'Победи кампанию на грейде SEV-3 «Эскалация»',
+    rewardXp: 1200,
+    target: 1,
+    valueOf: (c) => (c.gradeMedals.includes('sev3') ? 1 : 0),
+  },
+  {
+    id: 'winSev2',
+    title: 'Ночной дежурный',
+    desc: 'Победи кампанию на грейде SEV-2 «Ночной дежурный»',
+    rewardXp: 1500,
+    target: 1,
+    valueOf: (c) => (c.gradeMedals.includes('sev2') ? 1 : 0),
+  },
+  {
+    id: 'winSev1',
+    title: 'Релиз без QA',
+    desc: 'Победи кампанию на грейде SEV-1 «Релиз без QA»',
+    rewardXp: 2000,
+    target: 1,
+    valueOf: (c) => (c.gradeMedals.includes('sev1') ? 1 : 0),
+  },
 ];
 
 export interface CareerData {
@@ -279,6 +315,9 @@ export interface CareerData {
   unlockedWeapons: WeaponId[];
   claimedMerits: string[];
   seenThreats: string[];
+  maxUnlockedGrade: GradeId;
+  selectedGrade: GradeId;
+  gradeMedals: GradeId[];
 }
 
 export interface MeritProgressView {
@@ -311,6 +350,9 @@ export interface CareerView {
   bestCombo: number;
   bestWaveEver: number;
   merits: MeritProgressView[];
+  maxUnlockedGrade: GradeId;
+  selectedGrade: GradeId;
+  gradeMedals: GradeId[];
 }
 
 const STORAGE_KEY = 'fridayRelease.career.v1';
@@ -318,6 +360,7 @@ const STORAGE_KEY = 'fridayRelease.career.v1';
 const WEAPON_IDS = new Set<string>(WEAPONS.map((w) => w.id));
 const MERIT_IDS = new Set<string>(MERITS.map((m) => m.id));
 const THREAT_IDS = new Set<string>(['k4', 'k5', 'k6', 'vent', 'scanner', 'sector', 'conveyor']);
+const GRADE_IDS_ALLOWED = GRADE_ID_SET;
 
 const MAX_XP = 1_000_000_000_000;
 const MAX_COUNTER = 1_000_000_000;
@@ -353,6 +396,9 @@ function defaultCareer(): CareerData {
     unlockedWeapons: ['macro'],
     claimedMerits: [],
     seenThreats: [],
+    maxUnlockedGrade: DEFAULT_GRADE,
+    selectedGrade: DEFAULT_GRADE,
+    gradeMedals: [],
   };
 }
 
@@ -407,7 +453,16 @@ export function sanitizeCareer(input: unknown): CareerData {
     unlockedWeapons: sanitizeIdList<WeaponId>(input.unlockedWeapons, WEAPON_IDS),
     claimedMerits: sanitizeIdList<string>(input.claimedMerits, MERIT_IDS),
     seenThreats: sanitizeIdList<string>(input.seenThreats, THREAT_IDS),
+    maxUnlockedGrade: isGradeId(input.maxUnlockedGrade) ? input.maxUnlockedGrade : base.maxUnlockedGrade,
+    selectedGrade: DEFAULT_GRADE,
+    gradeMedals: sanitizeIdList<GradeId>(input.gradeMedals, GRADE_IDS_ALLOWED),
   };
+
+  if (isGradeId(input.selectedGrade) && isGradeUnlocked(input.selectedGrade, data.maxUnlockedGrade)) {
+    data.selectedGrade = input.selectedGrade;
+  } else {
+    data.selectedGrade = DEFAULT_GRADE;
+  }
 
   if (!data.unlockedWeapons.includes('macro')) data.unlockedWeapons.unshift('macro');
 
@@ -598,7 +653,50 @@ export class CareerStore {
       bestCombo: this.data.bestCombo,
       bestWaveEver: this.data.bestWaveEver,
       merits,
+      maxUnlockedGrade: this.data.maxUnlockedGrade,
+      selectedGrade: this.data.selectedGrade,
+      gradeMedals: [...this.data.gradeMedals],
     };
+  }
+
+  isGradeOpen(id: GradeId): boolean {
+    return isGradeId(id) && isGradeUnlocked(id, this.data.maxUnlockedGrade);
+  }
+
+  selectGrade(id: GradeId): boolean {
+    if (!this.isGradeOpen(id)) return false;
+    this.data.selectedGrade = id;
+    this.save();
+    return true;
+  }
+
+  unlockGrade(id: GradeId): boolean {
+    if (!isGradeId(id)) return false;
+    const before = this.data.maxUnlockedGrade;
+    this.data.maxUnlockedGrade = harderGrade(before, id);
+    if (!this.isGradeOpen(this.data.selectedGrade)) this.data.selectedGrade = this.data.maxUnlockedGrade;
+    this.save();
+    return this.data.maxUnlockedGrade !== before;
+  }
+
+  /**
+   * Record a campaign victory on `grade`. Endless wins must not call this.
+   * Unlocks only the next grade and awards the grade medal once.
+   */
+  recordCampaignVictory(grade: GradeId): { newlyUnlocked: GradeId | null; medalAwarded: boolean } {
+    const played = isGradeId(grade) ? grade : DEFAULT_GRADE;
+    if (!Array.isArray(this.data.gradeMedals)) this.data.gradeMedals = [];
+    const medalAwarded = !this.data.gradeMedals.includes(played);
+    if (medalAwarded) this.data.gradeMedals.push(played);
+
+    let newlyUnlocked: GradeId | null = null;
+    const next = nextGradeId(played);
+    if (next && !this.isGradeOpen(next) && this.isGradeOpen(played)) {
+      this.data.maxUnlockedGrade = harderGrade(this.data.maxUnlockedGrade, next);
+      newlyUnlocked = next;
+    }
+    this.save();
+    return { newlyUnlocked, medalAwarded };
   }
 
   resetCareer(): void {
