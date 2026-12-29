@@ -51,6 +51,15 @@ export const BOSS_FIRST_ATTACK_CD = 2.2;
 export const BOSS_RING2_WINDUP_SEC = 0.42;
 export const BOSS_CHARGE2_WINDUP_SEC = 0.55;
 
+/** Boss presentation: intro banner, phase lines, HP flash, camera punch, finisher. */
+export const BOSS_INTRO_BANNER_SEC = Math.min(3.8, BOSS_INTRO_SEC + 1);
+export const BOSS_PHASE_LINE_SEC = 1.8;
+export const BOSS_HP_FLASH_SEC = 0.42;
+export const BOSS_CAM_PUNCH_SEC = 0.55;
+export const BOSS_FINISHER_SEC = 1.2;
+export const BOSS_PHASE2_LINE = 'Откатываю релиз!';
+export const BOSS_PHASE3_LINE = 'Прод не остановить!';
+
 export type DifficultyId = 'intern' | 'devops' | 'hardcore';
 
 export interface DifficultySpec {

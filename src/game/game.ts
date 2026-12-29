@@ -5,21 +5,28 @@ import { AudioSystem, type SfxName } from './audio';
 import { CareerStore, WEAPONS, getWeaponSpec, type CareerView, type WeaponId } from './career';
 import {
   ARENA_RADIUS,
+  BOSS_CAM_PUNCH_SEC,
   BOSS_CHARGE2_WINDUP_SEC,
   BOSS_DAMAGE_FLOOR_RATIO,
   BOSS_DPS_OVERFLOW_MUL,
   BOSS_DPS_PER_SEC_RATIO,
   BOSS_DPS_WINDOW_SEC,
+  BOSS_FINISHER_SEC,
   BOSS_FIRST_ATTACK_CD,
+  BOSS_HP_FLASH_SEC,
+  BOSS_INTRO_BANNER_SEC,
   BOSS_INTRO_SEC,
   BOSS_PHASE2_HP_RATIO,
+  BOSS_PHASE2_LINE,
   BOSS_PHASE2_PAUSE_MUL,
   BOSS_PHASE3_HP_RATIO,
+  BOSS_PHASE3_LINE,
   BOSS_PHASE3_PAUSE_MUL,
   BOSS_PHASE3_SUMMON_BONUS,
   BOSS_PHASE_KNOCKBACK_RADIUS,
   BOSS_PHASE_KNOCKBACK_SEC,
   BOSS_PHASE_KNOCKBACK_SPEED,
+  BOSS_PHASE_LINE_SEC,
   BOSS_PHASE_SHIFT_SEC,
   BOSS_RING2_WINDUP_SEC,
   BOSS_VOLLEY_CAP_RATIO,
@@ -284,6 +291,10 @@ export interface HudSnapshot {
   bossIntro: boolean;
   bossPhase: number;
   bossInvulnerable: boolean;
+  bossInvulnLabel: string | null;
+  bossPhaseFlash: boolean;
+  bossLine: string | null;
+  bossFinisher: boolean;
   endless: boolean;
   banner: BannerInfo | null;
   hint: string | null;
@@ -492,6 +503,7 @@ interface EnemyBullet {
   vz: number;
   life: number;
   damage: number;
+  fromBoss: boolean;
   alive: boolean;
 }
 
@@ -810,6 +822,7 @@ export class FridayGame {
   private gunRecoil = 0;
   private hurtFlash = 0;
   private shake = 0;
+  private camPunch = 0;
   private hitStop = 0;
   private droneShootCd = 0;
   private sprintTrailCd = 0;
@@ -838,6 +851,10 @@ export class FridayGame {
   private bossKnockX = 0;
   private bossKnockZ = 0;
   private bossKnockTimer = 0;
+  private bossHpFlash = 0;
+  private bossLine: string | null = null;
+  private bossLineTimer = 0;
+  private bossFinisherTimer = 0;
 
   private upgrades: Partial<Record<UpgradeKey, number>> = {};
   private unlockedEvolutions = new Set<EvolutionId>();
@@ -1173,7 +1190,7 @@ export class FridayGame {
     for (let i = 0; i < MAX_BULLETS; i++) this.bulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, radius: 0.45, isRocket: false, fromDrone: false, spin: 0, uid: 0, pierce: 0, splash: 0, ignoreShield: false, style: 0, volleyId: 0, volleyIndex: 0, canBranch: false, branchedMask: 0, isBranch: false, alive: false });
     for (let i = 0; i < CANARY_ZONE_MAX; i++) this.burningZones.push({ active: false, x: 0, z: 0, radius: CANARY_ZONE_RADIUS, life: 0, maxLife: CANARY_ZONE_LIFETIME, tickCd: 0, spawnSeq: 0 });
     for (let i = 0; i < CANARY_VOLLEY_POOL; i++) this.plasmaVolleys.push({ id: 0, remaining: 0, placed: false, firstUid: 0, firstEndX: 0, firstEndZ: 0, firstEnded: false, alive: false });
-    for (let i = 0; i < MAX_ENEMY_BULLETS; i++) this.eBulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, alive: false });
+    for (let i = 0; i < MAX_ENEMY_BULLETS; i++) this.eBulletPool.push({ x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, damage: 0, fromBoss: false, alive: false });
     for (let i = 0; i < MAX_PICKUPS; i++) this.pickupPool.push({ kind: 0, x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, life: 0, value: 0, alive: false });
     for (let i = 0; i < MAX_PARTICLES; i++) this.particlePool.push({ x: 0, y: 0, z: 0, prevX: 0, prevY: 0, prevZ: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size: 1, r: 1, g: 1, b: 1, alive: false });
     for (let i = 0; i < 24; i++) this.portals.push({ active: false, x: 0, z: 0, kind: 0, timer: 0, duration: 0.95 });
@@ -1304,6 +1321,10 @@ export class FridayGame {
       bossIntro: this.bossIntroActive(),
       bossPhase: this.bossActive ? this.bossPhase : 0,
       bossInvulnerable: this.bossIsInvulnerable(),
+      bossInvulnLabel: this.bossInvulnLabel(),
+      bossPhaseFlash: this.bossHpFlash > 0,
+      bossLine: this.bossLineTimer > 0 ? this.bossLine : null,
+      bossFinisher: this.bossFinisherTimer > 0,
       endless: this.endless,
       banner: this.bannerTimer > 0 ? this.bannerData : null,
       hint: this.hintText,
@@ -1627,6 +1648,7 @@ export class FridayGame {
     this.fireCd = 0;
     this.hitStop = 0;
     this.shake = 0;
+    this.camPunch = 0;
     this.hurtFlash = 0;
     this.secondWindReady = false;
     this.crashReason = '';
@@ -2578,6 +2600,12 @@ export class FridayGame {
     phase: number;
     phaseShiftTimer: number;
     invulnerable: boolean;
+    invulnLabel: string | null;
+    phaseFlash: boolean;
+    line: string | null;
+    finisher: boolean;
+    finisherTimer: number;
+    barVisible: boolean;
     state: string;
     cd: number;
     x: number;
@@ -2607,6 +2635,12 @@ export class FridayGame {
       phase: this.bossActive ? this.bossPhase : 0,
       phaseShiftTimer: this.bossPhaseShiftTimer,
       invulnerable: this.bossIsInvulnerable(),
+      invulnLabel: this.bossInvulnLabel(),
+      phaseFlash: this.bossHpFlash > 0,
+      line: this.bossLineTimer > 0 ? this.bossLine : null,
+      finisher: this.bossFinisherTimer > 0,
+      finisherTimer: this.bossFinisherTimer,
+      barVisible: this.bossActive,
       state: this.bossState,
       cd: this.bossCd,
       x: this.bossX,
@@ -2675,6 +2709,44 @@ export class FridayGame {
     this.bossIntroTimer = 0;
     this.bossState = 'idle';
     this.bossCd = BOSS_FIRST_ATTACK_CD;
+    this.emit();
+  }
+
+  debugBossPresentation(): {
+    barVisible: boolean;
+    phase: number;
+    invulnerable: boolean;
+    invulnLabel: string | null;
+    phaseFlash: boolean;
+    line: string | null;
+    finisher: boolean;
+    finisherTimer: number;
+    bannerTitle: string | null;
+    bannerTimer: number;
+    camPunch: number;
+  } {
+    return {
+      barVisible: this.bossActive,
+      phase: this.bossActive ? this.bossPhase : 0,
+      invulnerable: this.bossIsInvulnerable(),
+      invulnLabel: this.bossInvulnLabel(),
+      phaseFlash: this.bossHpFlash > 0,
+      line: this.bossLineTimer > 0 ? this.bossLine : null,
+      finisher: this.bossFinisherTimer > 0,
+      finisherTimer: this.bossFinisherTimer,
+      bannerTitle: this.bannerTimer > 0 ? this.bannerData?.title ?? null : null,
+      bannerTimer: this.bannerTimer,
+      camPunch: this.camPunch,
+    };
+  }
+
+  debugKillBoss(): void {
+    if (!this.bossActive || this.bossFinisherTimer > 0) return;
+    this.bossIntroTimer = 0;
+    this.bossPhaseShiftTimer = 0;
+    this.bossPhase = 3;
+    this.bossHp = 1;
+    this.damageBoss(99999, this.bossX, this.bossZ);
     this.emit();
   }
 
@@ -3876,7 +3948,28 @@ export class FridayGame {
     this.bossKnockTimer = 0;
     this.bossKnockX = 0;
     this.bossKnockZ = 0;
+    this.bossHpFlash = 0;
+    this.bossLine = null;
+    this.bossLineTimer = 0;
+    this.bossFinisherTimer = 0;
+    this.camPunch = 0;
     this.resetBossAntiOneshot();
+  }
+
+  private bossInvulnLabel(): string | null {
+    if (!this.bossActive || this.bossFinisherTimer > 0) return null;
+    if (this.bossIntroTimer > 0) return 'ВЫХОДИТ';
+    if (this.bossPhaseShiftTimer > 0) return 'СМЕНА ФАЗЫ';
+    return null;
+  }
+
+  private bossFinisherActive(): boolean {
+    return this.bossFinisherTimer > 0;
+  }
+
+  private punchBossCamera(shake: number): void {
+    this.shake = Math.max(this.shake, shake);
+    this.camPunch = Math.max(this.camPunch, BOSS_CAM_PUNCH_SEC);
   }
 
   private bossIntroActive(): boolean {
@@ -3921,7 +4014,11 @@ export class FridayGame {
     this.interruptBossAttack();
     this.knockbackPlayerFromBoss();
     this.addShockwave(this.bossX, this.bossZ, 9, 0xff4b63, 0.4);
-    this.shake = Math.max(this.shake, 0.55);
+    this.punchBossCamera(0.72);
+    this.bossHpFlash = BOSS_HP_FLASH_SEC;
+    this.bossLine = nextPhase >= 3 ? BOSS_PHASE3_LINE : BOSS_PHASE2_LINE;
+    this.bossLineTimer = BOSS_PHASE_LINE_SEC;
+    this.audio.sfx('bossPhase');
   }
 
   private applyBossPhaseThresholds(): boolean {
@@ -3948,13 +4045,13 @@ export class FridayGame {
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + off;
       const sp = 9.5 + this.wave * 0.12;
-      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * sp, Math.cos(a) * sp, 12 * diff.dmgMul);
+      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * sp, Math.cos(a) * sp, 12 * diff.dmgMul, true);
     }
     if (includeAimedFan) {
       const aimA = Math.atan2(dxp, dzp);
       for (let f = -2; f <= 2; f++) {
         const a = aimA + f * 0.16;
-        this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, 14 * diff.dmgMul);
+        this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, 14 * diff.dmgMul, true);
       }
     }
     this.audio.sfx('shoot');
@@ -4076,14 +4173,19 @@ export class FridayGame {
     this.bossFreeze = 0;
     this.bossRig.root.visible = true;
     this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
-    this.shake = 0.8;
-    this.audio.sfx('boss');
+    this.punchBossCamera(0.9);
+    this.audio.sfx('bossIntro');
     this.audio.setIntensity(0.95, true);
-    this.showBanner(`ВНИМАНИЕ: ${this.bossName.toUpperCase()}`, 'Читай телеграфы · Рывок сквозь линию удара · Хотфикс чистит снаряды', 'coral', 3.8);
+    this.showBanner(
+      `ВНИМАНИЕ: ${this.bossName.toUpperCase()}`,
+      'Читай телеграфы · Рывок сквозь линию удара · Хотфикс чистит снаряды',
+      'coral',
+      BOSS_INTRO_BANNER_SEC,
+    );
   }
 
   private damageBoss(amount: number, hitX: number, hitZ: number, volleyId = 0): void {
-    if (!this.bossActive) return;
+    if (!this.bossActive || this.bossFinisherTimer > 0) return;
     if (this.bossIsInvulnerable()) {
       this.lastBossDamageCalc = {
         originalDamage: Math.max(0, amount),
@@ -4104,31 +4206,48 @@ export class FridayGame {
     this.spawnBurst(hitX, 2.2, hitZ, 3, 0xc6ff3e, 6);
     if (this.applyBossPhaseThresholds()) return;
     if (this.bossHp <= 0 && this.bossPhase >= 3) {
-      this.bossActive = false;
-      this.bossRig.root.visible = false;
-      this.resetBossEncounter();
-      this.killsTotal++;
-      this.career.bump('bossesKilled');
-      this.awardXp(140);
-      const points = Math.round(1200 * DIFFICULTIES[this.difficulty].scoreMul);
-      this.score += points;
-      this.addLabel(this.bossX, 5.5, this.bossZ, `+${points} ЛЕГАСИ ЗАЧИЩЕН!`, '#c6ff3e', 24);
-      this.spawnBurst(this.bossX, 2.5, this.bossZ, 80, 0xff4b63, 22);
-      this.spawnBurst(this.bossX, 2.5, this.bossZ, 50, 0xffd43b, 18);
-      this.addShockwave(this.bossX, this.bossZ, 18, 0xff4b63, 0.7);
-      for (let i = 0; i < 4; i++) {
-        this.spawnPickup(1, this.bossX + Math.cos(i * 1.57) * 3, this.bossZ + Math.sin(i * 1.57) * 3, 0);
-      }
-      for (let i = 0; i < 18; i++) {
-        this.spawnPickup(0, this.bossX + (this.rand() - 0.5) * 8, this.bossZ + (this.rand() - 0.5) * 8, 20);
-      }
-      this.audio.sfx('hotfix');
-      this.shake = 1.2;
-      this.hitStop = 0.12;
-      // Boss death clears wave immediately (minions pop in onWaveCleared)
-      this.killsInWave = this.waveQuota;
-      this.onWaveCleared();
+      this.beginBossFinisher();
     }
+  }
+
+  private beginBossFinisher(): void {
+    if (this.bossFinisherTimer > 0) return;
+    this.bossHp = 0;
+    this.bossFinisherTimer = BOSS_FINISHER_SEC;
+    this.bossRig.root.visible = false;
+    this.bossIntroTimer = 0;
+    this.bossPhaseShiftTimer = 0;
+    this.bossLine = null;
+    this.bossLineTimer = 0;
+    this.killsTotal++;
+    this.career.bump('bossesKilled');
+    this.awardXp(140);
+    const points = Math.round(1200 * DIFFICULTIES[this.difficulty].scoreMul);
+    this.score += points;
+    this.addLabel(this.bossX, 5.5, this.bossZ, `+${points} ЛЕГАСИ ЗАЧИЩЕН!`, '#c6ff3e', 24);
+    this.spawnBurst(this.bossX, 2.5, this.bossZ, 80, 0xff4b63, 22);
+    this.spawnBurst(this.bossX, 2.5, this.bossZ, 50, 0xffd43b, 18);
+    this.addShockwave(this.bossX, this.bossZ, 18, 0xff4b63, 0.7);
+    for (let i = 0; i < 4; i++) {
+      this.spawnPickup(1, this.bossX + Math.cos(i * 1.57) * 3, this.bossZ + Math.sin(i * 1.57) * 3, 0);
+    }
+    for (let i = 0; i < 18; i++) {
+      this.spawnPickup(0, this.bossX + (this.rand() - 0.5) * 8, this.bossZ + (this.rand() - 0.5) * 8, 20);
+    }
+    this.audio.sfx('bossDefeat');
+    this.punchBossCamera(1.2);
+    this.hitStop = Math.max(this.hitStop, 0.18);
+    this.showBanner('БОСС ПОВЕРЖЕН', `${this.bossName} · волна зачищена`, 'lime', BOSS_FINISHER_SEC);
+  }
+
+  private completeBossFinisher(): void {
+    if (this._state !== 'playing') return;
+    this.bossFinisherTimer = 0;
+    this.bossActive = false;
+    this.bossRig.root.visible = false;
+    this.resetBossEncounter();
+    this.killsInWave = this.waveQuota;
+    this.onWaveCleared();
   }
 
   private spawnBullet(x: number, z: number, angle: number, speed: number, damage: number, isRocket: boolean, fromDrone: boolean, style = 0, pierce = 0, splash = 0, ignoreShield = false, lifeOverride = 0, volleyId = 0): Bullet | null {
@@ -4178,7 +4297,7 @@ export class FridayGame {
     if (idx >= 0) this.releaseBulletAt(idx);
   }
 
-  private spawnEnemyBullet(x: number, z: number, vx: number, vz: number, damage: number): void {
+  private spawnEnemyBullet(x: number, z: number, vx: number, vz: number, damage: number, fromBoss = false): void {
     if (this.eBullets.length >= MAX_ENEMY_BULLETS) return;
     const b = this.eBulletPool.pop();
     if (!b) return;
@@ -4190,6 +4309,7 @@ export class FridayGame {
     b.vz = vz;
     b.life = 5.5;
     b.damage = damage;
+    b.fromBoss = fromBoss;
     b.alive = true;
     this.eBullets.push(b);
   }
@@ -4602,9 +4722,21 @@ export class FridayGame {
     if (this.disposed) return;
     this.capturePrevState();
     this.shake = Math.max(0, this.shake - dt * 2.4);
+    this.camPunch = Math.max(0, this.camPunch - dt);
 
     if (this._state !== 'paused' && this.bannerTimer > 0) {
       this.bannerTimer = Math.max(0, this.bannerTimer - dt);
+    }
+    if (this._state !== 'paused') {
+      if (this.bossHpFlash > 0) this.bossHpFlash = Math.max(0, this.bossHpFlash - dt);
+      if (this.bossLineTimer > 0) {
+        this.bossLineTimer = Math.max(0, this.bossLineTimer - dt);
+        if (this.bossLineTimer <= 0) this.bossLine = null;
+      }
+      if (this.bossFinisherTimer > 0) {
+        this.bossFinisherTimer = Math.max(0, this.bossFinisherTimer - dt);
+        if (this.bossFinisherTimer <= 0 && this._state === 'playing') this.completeBossFinisher();
+      }
     }
     this.hudEmitTimer -= dt;
     if (this.hudEmitTimer <= 0) {
@@ -4776,7 +4908,7 @@ export class FridayGame {
     if (this._state !== 'playing') return;
     this.flushBombBlasts();
     if (this._state !== 'playing') return; // wave transition or death may occur mid-step
-    if (this.bossActive) this.updateBoss(dt);
+    if (this.bossActive && this.bossFinisherTimer <= 0) this.updateBoss(dt);
     if (this._state !== 'playing') return;
     this.updateEnemyBullets(dt);
     this.updatePickups(dt);
@@ -6304,7 +6436,7 @@ export class FridayGame {
           }
           for (let i = 0; i < 10; i++) {
             const a = (i / 10) * Math.PI * 2;
-            this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 8, Math.cos(a) * 8, 10 * diff.dmgMul);
+            this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 8, Math.cos(a) * 8, 10 * diff.dmgMul, true);
           }
           this.bossState = 'recover';
           this.bossTimer = 0.7;
@@ -6356,7 +6488,9 @@ export class FridayGame {
           this.spawnBurst(b.x, 1.1, b.z, 5, 0x33e6dc, 7);
           this.releaseEnemyBulletAt(i);
         } else {
-          this.damagePlayer(b.damage, 'ddos');
+          if (!(this.bossFinisherActive() && b.fromBoss)) {
+            this.damagePlayer(b.damage, 'ddos');
+          }
           this.releaseEnemyBulletAt(i);
           if (this._state !== 'playing') return;
         }
@@ -6604,7 +6738,7 @@ export class FridayGame {
     }
 
     // Boss rig
-    if (this.bossActive) {
+    if (this.bossActive && this.bossFinisherTimer <= 0) {
       this.bossRig.root.visible = true;
       this.bossRig.root.position.set(visBossX, 0, visBossZ);
       this.bossRig.body.rotation.y = visBossAngle;
@@ -6743,7 +6877,7 @@ export class FridayGame {
     };
     if (this.playerRig.root.visible) putShadow(visPx, visPz, 1.15);
     for (let i = 0; i < this.enemies.length; i++) putShadow(this.mix(this.enemies[i].prevX, this.enemies[i].x), this.mix(this.enemies[i].prevZ, this.enemies[i].z), this.enemies[i].scale * 1.1);
-    if (this.bossActive) putShadow(visBossX, visBossZ, 2.8);
+    if (this.bossActive && this.bossFinisherTimer <= 0) putShadow(visBossX, visBossZ, 2.8);
     this.shadowMesh.count = shc;
     this.shadowMesh.instanceMatrix.needsUpdate = true;
 
@@ -6947,6 +7081,11 @@ export class FridayGame {
       this.camBase.z += (camZ - this.camBase.z) * follow;
     }
     this.camera.position.copy(this.camBase);
+    if (this.camPunch > 0 && this._state !== 'paused') {
+      const punch = this.camPunch / BOSS_CAM_PUNCH_SEC;
+      this.camera.position.y -= 2.6 * punch;
+      this.camera.position.z -= 1.9 * punch;
+    }
     if (this.shake > 0 && this._state !== 'paused') {
       const s = this.shake * 0.6;
       this.camera.position.x += Math.sin(t * 61) * s;
