@@ -509,10 +509,34 @@ export default function Home() {
           </div>
 
           {snap.bossActive && (
-            <div className="boss-bar-wrap">
-              <div className="boss-bar-label"><span>{snap.bossName}</span><span>БОСС</span></div>
-              <div className="meter boss-meter"><div className="meter-fill" style={{ width: `${snap.bossHpPct * 100}%` }} /></div>
+            <div
+              className={`boss-bar-wrap${snap.bossInvulnerable ? ' is-invuln' : ''}${snap.bossPhaseFlash ? ' is-flash' : ''}${snap.bossFinisher ? ' is-finisher' : ''}`}
+              data-boss-bar="true"
+              data-boss-phase={snap.bossPhase}
+              data-boss-invuln={snap.bossInvulnerable ? 'true' : 'false'}
+              data-boss-finisher={snap.bossFinisher ? 'true' : 'false'}
+              data-boss-flash={snap.bossPhaseFlash ? 'true' : 'false'}
+            >
+              <div className="boss-bar-label">
+                <span>{snap.bossName}</span>
+                <span data-boss-phase-label="true">Фаза {Math.max(1, snap.bossPhase)}/3</span>
+              </div>
+              <div className="boss-bar-meta">
+                <span data-boss-hp-pct="true">{Math.round(snap.bossHpPct * 100)}%</span>
+                {snap.bossInvulnLabel && (
+                  <strong data-boss-invuln-label="true">{snap.bossInvulnLabel}</strong>
+                )}
+              </div>
+              <div className="meter boss-meter">
+                <div className="meter-fill" style={{ width: `${snap.bossHpPct * 100}%` }} />
+                <i className="boss-phase-tick" style={{ left: '66%' }} data-boss-tick="66" />
+                <i className="boss-phase-tick" style={{ left: '33%' }} data-boss-tick="33" />
+              </div>
             </div>
+          )}
+
+          {snap.bossLine && (state === 'playing' || state === 'paused') && (
+            <div className="boss-line" data-boss-line="true">{snap.bossLine}</div>
           )}
 
           {snap.incident && (state === 'playing' || state === 'paused') && (
@@ -537,11 +561,12 @@ export default function Home() {
             </div>
           )}
 
-          {snap.banner && state === 'playing' && (
+          {snap.banner && (state === 'playing' || state === 'paused') && (
             <div
               key={snap.banner.id}
-              className={`wave-banner tone-${snap.banner.tone}${snap.incident ? ' below-incident' : ''}${snap.bossActive ? ' below-boss' : ''}`}
+              className={`wave-banner tone-${snap.banner.tone}${snap.incident ? ' below-incident' : ''}${snap.bossActive ? ' below-boss' : ''}${snap.bossFinisher ? ' boss-finisher-banner' : ''}`}
               data-wave-banner="true"
+              data-boss-finisher-banner={snap.bossFinisher ? 'true' : 'false'}
             >
               <div className="wave-banner-title">{snap.banner.title}</div>
               <div className="wave-banner-sub">{snap.banner.subtitle}</div>

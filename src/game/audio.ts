@@ -18,6 +18,9 @@ export type SfxName =
   | 'rocket'
   | 'wave'
   | 'boss'
+  | 'bossIntro'
+  | 'bossPhase'
+  | 'bossDefeat'
   | 'win'
   | 'lose'
   | 'ui'
@@ -275,6 +278,24 @@ export class AudioSystem {
         this.tone('sawtooth', 110, 82, 0.5, 0.28, out);
         this.tone('sawtooth', 116, 86, 0.5, 0.28, out);
         this.tone('sawtooth', 110, 70, 0.6, 0.3, out, 0.55);
+        break;
+      case 'bossIntro':
+        this.tone('sawtooth', 92, 55, 0.42, 0.26, out);
+        this.tone('square', 146, 98, 0.28, 0.12, out, 0.04);
+        this.noise(0.28, 0.16, 1400, 'lowpass', out);
+        this.tone('sawtooth', 73, 48, 0.5, 0.22, out, 0.22);
+        this.tone('triangle', 220, 110, 0.24, 0.1, out, 0.28);
+        break;
+      case 'bossPhase':
+        this.tone('square', 196, 392, 0.12, 0.16, out);
+        this.tone('sawtooth', 147, 98, 0.22, 0.18, out, 0.06);
+        this.noise(0.16, 0.14, 2200, 'bandpass', out, 0.04);
+        this.tone('triangle', 523, 262, 0.18, 0.12, out, 0.12);
+        break;
+      case 'bossDefeat':
+        this.noise(0.34, 0.28, 1800, 'lowpass', out);
+        this.tone('sawtooth', 180, 48, 0.38, 0.24, out);
+        [392, 523, 659, 784].forEach((f, i) => this.tone('triangle', f, f * 1.01, 0.2, 0.14, out, 0.08 + i * 0.07));
         break;
       case 'win':
         [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone('square', f, f, 0.3, 0.12, out, i * 0.1));
