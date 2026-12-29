@@ -37,6 +37,7 @@ import type { HudChoiceCard, HudSnapshot, ScreenState } from '@/game/game';
 import { WEAPONS, weaponUnlockProgress, type WeaponId, type WeaponSpec } from '@/game/career';
 import { DIFFICULTIES, type DifficultyId, type UpgradeSpec } from '@/game/config';
 import { type GradeId } from '@/game/grades';
+import { type RoleId } from '@/game/roles';
 import { getDealById, prodCreditPaybackWave, type DealId } from '@/game/deals';
 
 function formatTime(sec: number): string {
@@ -406,6 +407,31 @@ export default function Home() {
                       <strong>{grade.sev}</strong>
                       <small className="grade-name">{grade.name}</small>
                       <small className="grade-hint">{locked ? grade.unlockHint : grade.rule}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="role-block" data-role-select="true">
+              <div className="micro-label">РОЛЬ ИНЖЕНЕРА</div>
+              <div className="role-options" role="group" aria-label="Роль инженера">
+                {snap.roles.map((role) => {
+                  const locked = !role.unlocked;
+                  return (
+                    <button
+                      key={role.id}
+                      type="button"
+                      className={`role-btn ${role.selected ? 'active' : ''} ${locked ? 'locked' : ''}`}
+                      data-role-id={role.id}
+                      data-role-locked={locked ? 'true' : 'false'}
+                      disabled={locked}
+                      onClick={() => getGame()?.setRole(role.id as RoleId)}
+                      title={locked ? role.unlockHint : `${role.perk}. ${role.tradeoff}`}
+                    >
+                      <strong>{role.name}</strong>
+                      <small className="role-perk">{locked ? role.unlockHint : role.perk}</small>
+                      <small className="role-tradeoff">{locked ? 'Закрыто' : role.tradeoff}</small>
                     </button>
                   );
                 })}
@@ -916,6 +942,13 @@ export default function Home() {
                 <div className="pause-grade-rule" data-pause-grade-rule="true">Правило: {snap.gradeRule}</div>
               </div>
             )}
+            {snap && (
+              <div className="pause-role" data-pause-role="true">
+                <div className="pause-role-title">Роль: {snap.roleName}</div>
+                <div className="pause-role-perk" data-pause-role-perk="true">Перк: {snap.rolePerk}</div>
+                <div className="pause-role-tradeoff" data-pause-role-tradeoff="true">Трейд-офф: {snap.roleTradeoff}</div>
+              </div>
+            )}
             {takenDeals.length > 0 && (
               <div className="pause-deals" data-pause-deals="true">
                 <div className="pause-deals-title">Заключённые сделки</div>
@@ -1006,6 +1039,16 @@ export default function Home() {
             <div className="modal-tag lime-tag">BUILD PASSED · {snap.victoryWave}/{snap.victoryWave} ВОЛН ПРОЙДЕНО</div>
             <h2>ПРОД ЖИВ!</h2>
             <p className="modal-sub">Ты пережил пятничный релиз, победил Легаси и заслужил выходные. Или бесконечный хардкор.</p>
+            {snap.victoryRoleUnlocks.length > 0 && (
+              <div className="victory-role-unlock" data-victory-role-unlock="true">
+                {snap.victoryRoleUnlocks.map((role) => (
+                  <div key={role.id} className="victory-role-unlock-item" data-victory-role-id={role.id}>
+                    <strong>Открыта роль: {role.name}</strong>
+                    <span>{role.perk}. {role.tradeoff}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {snap.victoryGoal && (
               <div className={`victory-goal victory-goal-${snap.victoryGoal.kind}`} data-victory-goal="true">
                 <strong>{snap.victoryGoal.title}</strong>

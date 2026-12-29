@@ -4,6 +4,14 @@ import { Input } from './input';
 import { AudioSystem, type SfxName } from './audio';
 import { CareerStore, WEAPONS, getWeaponSpec, type CareerView, type WeaponId } from './career';
 import {
+  applyRoleMaxHp,
+  getRole,
+  isRoleId,
+  rolesUnlockedByVictory,
+  type RoleId,
+  type RoleModifiers,
+} from './roles';
+import {
   SEV1_ENV_DAMAGE_MUL,
   SEV1_HEAL_MUL,
   SEV2_BOSS_ATTACK_RATE_MUL,
@@ -297,6 +305,23 @@ export interface HudGradeOption {
   selected: boolean;
 }
 
+export interface HudRoleOption {
+  id: RoleId;
+  name: string;
+  perk: string;
+  tradeoff: string;
+  unlockHint: string;
+  unlocked: boolean;
+  selected: boolean;
+}
+
+export interface HudRoleUnlock {
+  id: RoleId;
+  name: string;
+  perk: string;
+  tradeoff: string;
+}
+
 export interface HudSnapshot {
   state: ScreenState;
   difficulty: DifficultyId;
@@ -306,6 +331,12 @@ export interface HudSnapshot {
   gradeRule: string;
   grades: HudGradeOption[];
   victoryGoal: VictoryGoalView | null;
+  roleId: RoleId;
+  roleName: string;
+  rolePerk: string;
+  roleTradeoff: string;
+  roles: HudRoleOption[];
+  victoryRoleUnlocks: HudRoleUnlock[];
   score: number;
   bestScore: number;
   bestWave: number;
@@ -793,7 +824,9 @@ export class FridayGame {
   private _state: ScreenState = 'title';
   private difficulty: DifficultyId = readDifficulty();
   private runGrade: GradeId = 'sev4';
+  private runRole: RoleId = 'developer';
   private victoryGoal: VictoryGoalView | null = null;
+  private victoryRoleUnlocks: HudRoleUnlock[] = [];
   private quality: 'high' | 'low' = ((): 'high' | 'low' => {
     try {
       return localStorage.getItem('fridayRelease.quality') === 'low' ? 'low' : 'high';
@@ -989,6 +1022,7 @@ export class FridayGame {
     this.overlay = overlay;
     if (overlay) this.ctx2d = overlay.getContext('2d');
     this.runGrade = this.career.data.selectedGrade;
+    this.runRole = this.career.data.selectedRole;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -1344,6 +1378,7 @@ export class FridayGame {
     const loop = loopForWave(this.wave);
     const waveTitle = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, localWave - 1)] ?? `Ночь после релиза №${this.wave}`;
     const grade = getGrade(this.activeGrade());
+    const role = getRole(this.activeRole());
     return {
       state: this._state,
       difficulty: this.difficulty,
@@ -1353,6 +1388,12 @@ export class FridayGame {
       gradeRule: grade.rule,
       grades: this.hudGrades(),
       victoryGoal: this._state === 'victory' ? this.victoryGoal : null,
+      roleId: role.id,
+      roleName: role.name,
+      rolePerk: role.perk,
+      roleTradeoff: role.tradeoff,
+      roles: this.hudRoles(),
+      victoryRoleUnlocks: this._state === 'victory' ? this.victoryRoleUnlocks : [],
       score: Math.floor(this.score),
       bestScore: Math.max(this.bestScore, Math.floor(this.score)),
       bestWave: this.bestWave,
@@ -1598,6 +1639,14 @@ export class FridayGame {
     this.emit();
   }
 
+  setRole(id: RoleId): void {
+    if (this._state !== 'title') return;
+    if (!this.career.selectRole(id)) return;
+    this.runRole = id;
+    this.audio.sfx('ui');
+    this.emit();
+  }
+
   toggleMute(): void {
     this.audio.toggleMute();
     this.emit();
@@ -1646,7 +1695,9 @@ export class FridayGame {
   resetCareerProgress(): void {
     this.career.resetCareer();
     this.runGrade = this.career.data.selectedGrade;
+    this.runRole = this.career.data.selectedRole;
     this.victoryGoal = null;
+    this.victoryRoleUnlocks = [];
     this.careerDamageMul = 1;
     this.syncGunAccent();
     this.audio.sfx('ui');
@@ -1684,7 +1735,8 @@ export class FridayGame {
     this.resetStageToDev();
     this.seedRng = mulberry32(((Date.now() & 0xfffffff) ^ (this.difficulty.charCodeAt(0) * 7919)) >>> 0);
     const diff = DIFFICULTIES[this.difficulty];
-    this.maxHp = diff.playerHp;
+    this.runRole = this.career.data.selectedRole;
+    this.maxHp = applyRoleMaxHp(diff.playerHp, this.roleMods());
     this.hp = this.maxHp;
     const cLvl = this.career.levelInfo();
     this.careerDamageMul = 1 + cLvl.damageBonusPct / 100;
@@ -1735,7 +1787,9 @@ export class FridayGame {
     this.endless = false;
     this.winCountedRun = false;
     this.runGrade = this.career.data.selectedGrade;
+    this.runRole = this.career.data.selectedRole;
     this.victoryGoal = null;
+    this.victoryRoleUnlocks = [];
     this.wave = 1;
     this.prepareWave();
     this.stateTransition('playing');
@@ -2147,6 +2201,45 @@ export class FridayGame {
       this.runGrade = id;
     }
     this.debugForceVictory();
+  }
+
+  debugUnlockRole(id: string): void {
+    if (!isRoleId(id)) return;
+    this.career.unlockRole(id);
+    this.emit();
+  }
+
+  debugSelectRole(id: string): void {
+    if (!isRoleId(id)) return;
+    if (this._state !== 'title') this.backToTitle();
+    this.setRole(id);
+  }
+
+  debugRoleSnapshot(): {
+    selected: RoleId;
+    run: RoleId;
+    unlocked: RoleId[];
+    roles: HudRoleOption[];
+    modifiers: RoleModifiers;
+    victoryRoleUnlocks: HudRoleUnlock[];
+    maxHp: number;
+    dashCooldown: number;
+    moveSpeed: number;
+    fireRateMul: number;
+  } {
+    const role = getRole(this.activeRole());
+    return {
+      selected: this.career.data.selectedRole,
+      run: this.runRole,
+      unlocked: [...this.career.data.unlockedRoles],
+      roles: this.hudRoles(),
+      modifiers: { ...role.modifiers },
+      victoryRoleUnlocks: [...this.victoryRoleUnlocks],
+      maxHp: this.maxHp,
+      dashCooldown: this.dashMaxCooldown(),
+      moveSpeed: 11.6 * this.roleMods().moveSpeedMul,
+      fireRateMul: this.roleMods().fireRateMul,
+    };
   }
 
   debugIncidentSnapshot(): {
@@ -3006,6 +3099,66 @@ export class FridayGame {
     }
   }
 
+  private rootkitLandingReady(e: Enemy): boolean {
+    return Math.hypot(e.lx, e.lz) > 1.5;
+  }
+
+  private pickRootkitLanding(e: Enemy): void {
+    if (this.rootkitLandingReady(e)) return;
+    for (let a = 0; a < 6; a++) {
+      const ang = this.rand() * Math.PI * 2;
+      const d = 10.5 + this.rand() * 2.5;
+      const tx = this.px + Math.sin(ang) * d;
+      const tz = this.pz + Math.cos(ang) * d;
+      if (Math.hypot(tx - e.x, tz - e.z) > 6 && Math.hypot(tx, tz) < ARENA_RADIUS - 2 && !this.coverBlocked(tx, tz, 0.3)) {
+        e.lx = tx;
+        e.lz = tz;
+        return;
+      }
+      e.lx = Math.sin(ang) * 16;
+      e.lz = Math.cos(ang) * 16;
+    }
+  }
+
+  private runnerTelegraphVisible(e: Enemy): boolean {
+    if (e.kind !== K_RUNNER) return false;
+    if (e.state === 1) return true;
+    const lead = this.telegraphLeadSec();
+    if (lead <= 0 || e.state !== 0 || e.speed <= 0) return false;
+    const dist = Math.hypot(e.x - this.px, e.z - this.pz);
+    return dist > 11.5 && (dist - 11.5) / e.speed <= lead;
+  }
+
+  private bombTelegraphVisible(e: Enemy): boolean {
+    if (e.kind !== K_BOMB) return false;
+    if (e.state === 1) return true;
+    const lead = this.telegraphLeadSec();
+    if (lead <= 0 || e.state !== 0 || e.speed <= 0) return false;
+    const dist = Math.hypot(e.x - this.px, e.z - this.pz);
+    return dist > 9.5 && dist <= 9.5 + e.speed * lead;
+  }
+
+  private rootkitTelegraphVisible(e: Enemy): boolean {
+    if (e.kind !== K_ROOTKIT) return false;
+    if (e.state === 1) return true;
+    const lead = this.telegraphLeadSec();
+    return lead > 0 && e.state === 0 && e.timer < 1.15 + lead;
+  }
+
+  private bossTelegraphVisible(): boolean {
+    if (!this.bossActive) return false;
+    if (this.bossState.startsWith('windup')) return true;
+    const lead = this.telegraphLeadSec();
+    return lead > 0 && this.bossState === 'idle' && this.bossCd <= lead && this.bossIntroTimer <= 0 && this.bossPhaseShiftTimer <= 0;
+  }
+
+  private bossChargeTelegraphVisible(): boolean {
+    if (!this.bossActive) return false;
+    if (this.bossState === 'windupCharge') return true;
+    if (!this.bossTelegraphVisible() || this.bossState !== 'idle') return false;
+    return this.bossAttackIdx % 3 === 1;
+  }
+
   private coverBlocked(x: number, z: number, clearance = COVER_SPAWN_CLEARANCE): boolean {
     return pointHitsAnyCover(x, z, this.covers, clearance);
   }
@@ -3571,7 +3724,7 @@ export class FridayGame {
 
   private dashMaxCooldown(): number {
     const lvl = this.upgrades.dash ?? 0;
-    return 2.2 * Math.pow(0.78, lvl);
+    return 2.2 * Math.pow(0.78, lvl) * this.roleMods().dashCooldownMul;
   }
 
   private dashMaxCharges(): number {
@@ -3619,7 +3772,7 @@ export class FridayGame {
 
   private applyDealEffects(id: DealId): void {
     if (id === 'untested') {
-      this.maxHp = Math.max(UNTESTED_MIN_MAX_HP, this.maxHp - UNTESTED_MAX_HP_PENALTY);
+      this.maxHp = Math.max(UNTESTED_MIN_MAX_HP, this.maxHp - UNTESTED_MAX_HP_PENALTY, 1);
       this.hp = Math.max(UNTESTED_MIN_HP, Math.min(this.hp, this.maxHp));
       return;
     }
@@ -3635,7 +3788,8 @@ export class FridayGame {
   }
 
   private playerProjectileDamageMul(): number {
-    return this.takenDeals.has('untested') ? UNTESTED_DAMAGE_MUL : 1;
+    const dealMul = this.takenDeals.has('untested') ? UNTESTED_DAMAGE_MUL : 1;
+    return dealMul * this.roleMods().projectileDamageMul;
   }
 
   private ventIntervalForWave(base: number): number {
@@ -3651,6 +3805,39 @@ export class FridayGame {
 
   private activeGrade(): GradeId {
     return this._state === 'title' ? this.career.data.selectedGrade : this.runGrade;
+  }
+
+  private activeRole(): RoleId {
+    return this._state === 'title' ? this.career.data.selectedRole : this.runRole;
+  }
+
+  private roleMods(): RoleModifiers {
+    return getRole(this.activeRole()).modifiers;
+  }
+
+  private hudRoles(): HudRoleOption[] {
+    const selected = this.career.data.selectedRole;
+    return (['developer', 'qa', 'sre', 'security'] as RoleId[]).map((id) => {
+      const spec = getRole(id);
+      return {
+        id,
+        name: spec.name,
+        perk: spec.perk,
+        tradeoff: spec.tradeoff,
+        unlockHint: spec.unlockHint,
+        unlocked: this.career.isRoleOpen(id),
+        selected: selected === id,
+      };
+    });
+  }
+
+  private telegraphLeadSec(): number {
+    return this.roleMods().telegraphLeadSec;
+  }
+
+  private roleEnemyDamageMul(champion: boolean): number {
+    const mods = this.roleMods();
+    return champion ? mods.eliteDamageMul : mods.regularDamageMul;
   }
 
   private hudGrades(): HudGradeOption[] {
@@ -3674,7 +3861,8 @@ export class FridayGame {
   }
 
   private gradeEnvDamage(amount: number): number {
-    return this.runGrade === 'sev1' ? amount * SEV1_ENV_DAMAGE_MUL : amount;
+    const graded = this.runGrade === 'sev1' ? amount * SEV1_ENV_DAMAGE_MUL : amount;
+    return graded * this.roleMods().envDamageMul;
   }
 
   private gradeBossCd(base: number): number {
@@ -3799,7 +3987,7 @@ export class FridayGame {
     this.upgrades[key] = (this.upgrades[key] ?? 0) + 1;
     const unlocked = this.tryUnlockEvolutionForUpgrade(key);
     if (key === 'maxhp') {
-      this.maxHp += 25;
+      this.maxHp = Math.max(1, this.maxHp + 25 * this.roleMods().maxHpMul);
       this.hp = Math.min(this.maxHp, this.hp + this.gradeHeal(35));
     }
     if (key === 'secondwind') this.secondWindReady = true;
@@ -3868,6 +4056,17 @@ export class FridayGame {
     this.runUnlocks.push(`${loopReleaseName(loop)} закрыт · +${bonusXp} XP`);
   }
 
+  private unlockRolesForCampaignVictory(): HudRoleUnlock[] {
+    const unlocked: HudRoleUnlock[] = [];
+    for (const id of rolesUnlockedByVictory(this.runGrade)) {
+      if (!this.career.unlockRole(id)) continue;
+      const spec = getRole(id);
+      unlocked.push({ id: spec.id, name: spec.name, perk: spec.perk, tradeoff: spec.tradeoff });
+      this.runUnlocks.push(`Роль: ${spec.name}`);
+    }
+    return unlocked;
+  }
+
   private triggerVictory(): void {
     if (this._state === 'victory') return;
     this.resetIncidentRunState();
@@ -3887,8 +4086,10 @@ export class FridayGame {
           this.runGrade,
           !result.medalAwarded,
         );
+        this.victoryRoleUnlocks = this.unlockRolesForCampaignVictory();
       } else {
         this.victoryGoal = buildVictoryGoal(null, this.career.data.gradeMedals, this.runGrade, true);
+        this.victoryRoleUnlocks = [];
       }
     }
     this.awardXp(400);
@@ -4742,9 +4943,10 @@ export class FridayGame {
     this.emit();
   }
 
-  private damageEnemyAt(i: number, amount: number, knockback: number, freezeAllowed = true, srcX?: number, srcZ?: number, ignoreShield = false, forceFreeze = false): void {
+  private damageEnemyAt(i: number, amount: number, knockback: number, freezeAllowed = true, srcX?: number, srcZ?: number, ignoreShield = false, forceFreeze = false, applyRoleDamage = true): void {
     const e = this.enemies[i];
     if (!e || !e.alive) return;
+    if (applyRoleDamage) amount *= this.roleEnemyDamageMul(e.champion);
     if (e.kind === K_SHIELD && !ignoreShield && e.freezeTimer <= 0) {
       const fx = Math.sin(e.angle);
       const fz = Math.cos(e.angle);
@@ -4842,6 +5044,7 @@ export class FridayGame {
 
   private damagePlayer(amount: number, killer: string): void {
     if (this.invuln > 0 || this._state !== 'playing') return;
+    amount *= this.roleMods().incomingDamageMul;
     this.hp -= amount;
     this.invuln = 0.62;
     this.hurtFlash = 0.45;
@@ -5215,7 +5418,7 @@ export class FridayGame {
         }
       }
     } else {
-      const speed = 11.6 * (1 + 0.12 * (this.upgrades.speed ?? 0));
+      const speed = 11.6 * (1 + 0.12 * (this.upgrades.speed ?? 0)) * this.roleMods().moveSpeedMul;
       this.pvx = dx * speed;
       this.pvz = dz * speed;
       this.px += this.pvx * dt;
@@ -5279,7 +5482,7 @@ export class FridayGame {
       const frLvl = this.upgrades.firerate ?? 0;
       const multLvl = this.upgrades.multishot ?? 0;
       const dmgLvl = this.upgrades.damage ?? 0;
-      this.fireCd = 1 / (w.baseRate * Math.pow(1.2, frLvl));
+      this.fireCd = 1 / (w.baseRate * Math.pow(1.2, frLvl) * this.roleMods().fireRateMul);
       this.shotCounter++;
       this.shotsFired++;
       const volleyId = this.allocPlayerVolleyId();
@@ -5829,7 +6032,7 @@ export class FridayGame {
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
         if (Math.hypot(e.x - b.x, e.z - b.z) < b.radius + e.radius) {
-          this.damageEnemyAt(j, b.enemyDmg, 14, false, b.x, b.z, true);
+          this.damageEnemyAt(j, b.enemyDmg, 14, false, b.x, b.z, true, false, b.fromPlayer);
         }
       }
       if (this.bossActive && b.bossDmg > 0 && Math.hypot(this.bossX - b.x, this.bossZ - b.z) < b.radius + 2.5) {
@@ -6312,7 +6515,7 @@ export class FridayGame {
           for (let j = this.enemies.length - 1; j >= 0; j--) {
             const e = this.enemies[j];
             if (Math.hypot(e.x - v.x, e.z - v.z) < v.radius + e.radius * 0.5) {
-              this.damageEnemyAt(j, 30, 2, false, v.x, v.z, true);
+              this.damageEnemyAt(j, 30, 2, false, v.x, v.z, true, false, false);
             }
           }
           if (this.bossActive && Math.hypot(this.bossX - v.x, this.bossZ - v.z) < v.radius + 2.5) {
@@ -6404,20 +6607,10 @@ export class FridayGame {
             }
             if (e.timer < 1.15) {
               // Choose a flank teleport landing near the player and telegraph it
-              for (let a = 0; a < 6; a++) {
-                const ang = this.rand() * Math.PI * 2;
-                const d = 10.5 + this.rand() * 2.5;
-                const tx = this.px + Math.sin(ang) * d;
-                const tz = this.pz + Math.cos(ang) * d;
-                if (Math.hypot(tx - e.x, tz - e.z) > 6 && Math.hypot(tx, tz) < ARENA_RADIUS - 2 && !this.coverBlocked(tx, tz, 0.3)) {
-                  e.lx = tx;
-                  e.lz = tz;
-                  break;
-                }
-                e.lx = Math.sin(ang) * 16;
-                e.lz = Math.cos(ang) * 16;
-              }
+              this.pickRootkitLanding(e);
               e.state = 1;
+            } else if (this.telegraphLeadSec() > 0 && e.timer < 1.15 + this.telegraphLeadSec()) {
+              this.pickRootkitLanding(e);
             }
           } else {
             // Winding up teleport (stands still so player can read purple circle)
@@ -6433,6 +6626,8 @@ export class FridayGame {
               e.state = 0;
               e.timer = Math.max(3.4, 6.2 - this.wave * 0.08) + this.rand() * 1.6;
               e.shootCd = 0.25;
+              e.lx = 0;
+              e.lz = 1;
             }
           }
           e.shootCd -= dt;
@@ -6976,14 +7171,14 @@ export class FridayGame {
 
       if (e.hitFlash > 0) this.tmpColor.setRGB(2.6, 2.4, 2.2);
       else if (e.freezeTimer > 0) this.tmpColor.setRGB(0.55, 1.15, 1.65);
-      else if (e.kind === K_RUNNER && e.state === 1) {
+      else if (e.kind === K_RUNNER && this.runnerTelegraphVisible(e)) {
         const p = 1.2 + Math.sin(t * 40) * 0.5;
         this.tmpColor.setRGB(p, 0.75, 0.7);
       } else if (e.kind === K_BOMB && e.state === 1) {
         const freq = 12 + (2.65 - Math.max(0, e.timer)) * 14;
         const p = 1.05 + Math.sin(t * freq) * 0.55;
         this.tmpColor.setRGB(p * 1.25, p * 0.55, p * 0.55);
-      } else if (e.kind === K_ROOTKIT && e.state === 1) {
+      } else if (e.kind === K_ROOTKIT && this.rootkitTelegraphVisible(e)) {
         const p = 1.15 + Math.sin(t * 28) * 0.3;
         this.tmpColor.setRGB(p * 1.1, p * 0.9, p * 1.35);
       } else if (e.champion) {
@@ -7007,7 +7202,7 @@ export class FridayGame {
       this.bossRig.legs[0].position.y = 0.7 + Math.max(0, stomp) * 0.28;
       this.bossRig.legs[1].position.y = 0.7 + Math.max(0, -stomp) * 0.28;
       this.bossRig.body.position.y = Math.abs(stomp) * 0.12;
-      const windup = this.bossState.startsWith('windup');
+      const windup = this.bossTelegraphVisible();
       const pulse = windup ? 1.15 + Math.sin(t * 36) * 0.25 : 1;
       this.bossRig.body.scale.set(pulse, 1 / pulse, pulse);
       this.bossRig.screenMat.color.setRGB(this.bossHitFlash > 0 ? 3 : 1, this.bossFreeze > 0 ? 1.6 : 1, this.bossFreeze > 0 ? 2 : 1);
@@ -7189,17 +7384,21 @@ export class FridayGame {
     let lc = 0;
     for (let i = 0; i < this.enemies.length && lc < 15; i++) {
       const e = this.enemies[i];
-      if (e.kind === K_RUNNER && e.state === 1) {
+      if (e.kind === K_RUNNER && this.runnerTelegraphVisible(e)) {
+        const dirX = e.state === 1 ? e.lx : (this.px - e.x);
+        const dirZ = e.state === 1 ? e.lz : (this.pz - e.z);
         this.dummy.position.set(this.mix(e.prevX, e.x), 0.05, this.mix(e.prevZ, e.z));
-        this.dummy.rotation.set(0, Math.atan2(e.lx, e.lz), 0);
+        this.dummy.rotation.set(0, Math.atan2(dirX, dirZ), 0);
         this.dummy.scale.set(1.5, 1, 13);
         this.dummy.updateMatrix();
         this.laneMesh.setMatrixAt(lc++, this.dummy.matrix);
       }
     }
-    if (this.bossActive && this.bossState === 'windupCharge' && lc < 16) {
+    if (this.bossActive && this.bossChargeTelegraphVisible() && lc < 16) {
+      const chargeX = this.bossState === 'windupCharge' ? this.bossChargeX : (this.px - this.bossX);
+      const chargeZ = this.bossState === 'windupCharge' ? this.bossChargeZ : (this.pz - this.bossZ);
       this.dummy.position.set(visBossX, 0.06, visBossZ);
-      this.dummy.rotation.set(0, Math.atan2(this.bossChargeX, this.bossChargeZ), 0);
+      this.dummy.rotation.set(0, Math.atan2(chargeX, chargeZ), 0);
       this.dummy.scale.set(3.8, 1, 21);
       this.dummy.updateMatrix();
       this.laneMesh.setMatrixAt(lc++, this.dummy.matrix);
@@ -7247,13 +7446,13 @@ export class FridayGame {
     }
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      if (e.kind === K_BOMB && e.state === 1) {
+      if (e.kind === K_BOMB && this.bombTelegraphVisible(e)) {
         const hx = this.mix(e.prevX, e.x);
         const hz = this.mix(e.prevZ, e.z);
         putHazard(hx, hz, 5.6, 0xff2e4c, 1);
-        const p = 1 - Math.max(0, e.timer) / 2.65;
+        const p = e.state === 1 ? 1 - Math.max(0, e.timer) / 2.65 : 0.12;
         putHazard(hx, hz, 5.6 * (0.2 + p * 0.8), 0xff6b7a, 1);
-      } else if (e.kind === K_ROOTKIT && e.state === 1) {
+      } else if (e.kind === K_ROOTKIT && this.rootkitTelegraphVisible(e)) {
         putHazard(e.lx, e.lz, 2.3, 0xc084fc, 1);
       }
     }
