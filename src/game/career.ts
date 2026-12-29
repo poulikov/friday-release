@@ -247,7 +247,7 @@ export const MERITS: MeritSpec[] = [
   {
     id: 'win1',
     title: 'Выживший релиз',
-    desc: 'Переживи все 10 волн и победи Короля Техдолга',
+    desc: 'Переживи все 20 волн и победи Техдолг Продакшна',
     rewardXp: 1000,
     target: 1,
     valueOf: (c) => c.totalWins,

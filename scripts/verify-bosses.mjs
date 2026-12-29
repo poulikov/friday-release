@@ -68,6 +68,7 @@ const BOSS_NAMES = {
   5: "Легаси-Монолит",
   10: "Король Техдолга",
   15: "Монолит Продакшна",
+  20: "Техдолг Продакшна",
 };
 const PHASE2_LINE = "Откатываю релиз!";
 const PHASE3_LINE = "Прод не остановить!";
@@ -421,8 +422,8 @@ await waitUntil(async () => (await debug.deals()).state === "playing", 2000, "re
 await page.waitForTimeout(350);
 assert((await debug.boss()).introTimer < pausedIntro - 0.15, "intro timer should resume after pause");
 
-// --- Names on waves 5 / 10 / 15 and forecast ---
-for (const wave of [5, 10, 15]) {
+// --- Names on waves 5 / 10 / 15 / 20 and forecast ---
+for (const wave of [5, 10, 15, 20]) {
   await prepareBossFight(wave);
   boss = await debug.boss();
   const hud = await debug.hud();
@@ -439,6 +440,8 @@ await debug.jump(9);
 assert((await debug.boss()).nextWaveThreats.some((item) => item.text.includes(BOSS_NAMES[10])), `wave 9 forecast should name ${BOSS_NAMES[10]}`);
 await debug.jump(14);
 assert((await debug.boss()).nextWaveThreats.some((item) => item.text.includes(BOSS_NAMES[15])), `wave 14 forecast should name ${BOSS_NAMES[15]}`);
+await debug.jump(19);
+assert((await debug.boss()).nextWaveThreats.some((item) => item.text.includes(BOSS_NAMES[20])), `wave 19 forecast should name ${BOSS_NAMES[20]}`);
 
 // --- Phase gates 66% / 33%, no skip, no kill through a gate ---
 await prepareBossFight(5);
@@ -668,7 +671,13 @@ await prepareBossFight(10);
 await debug.killBoss();
 await waitUntil(async () => (await debug.presentation()).bannerTitle === "БОСС ПОВЕРЖЕН", 2000, "wave 10 finisher banner");
 assert((await debug.deals()).state === "playing", "wave 10 must stay open during the finisher");
-await waitUntil(async () => (await debug.deals()).state === "victory", 2500, "victory after wave 10 finisher");
+await waitUntil(async () => (await debug.deals()).state === "upgrade", 2500, "upgrade after wave 10 finisher");
+
+await prepareBossFight(20);
+await debug.killBoss();
+await waitUntil(async () => (await debug.presentation()).bannerTitle === "БОСС ПОВЕРЖЕН", 2000, "wave 20 finisher banner");
+assert((await debug.deals()).state === "playing", "wave 20 must stay open during the finisher");
+await waitUntil(async () => (await debug.deals()).state === "victory", 2500, "victory after wave 20 finisher");
 
 // --- Restart and menu reset ---
 await prepareBossFight(5);

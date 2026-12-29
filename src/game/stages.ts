@@ -254,7 +254,7 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     name: 'Dev / Local',
     subtitle: 'Локальная песочница',
     startWave: 1,
-    endWave: 3,
+    endWave: 5,
     rule: 'Просторная пустая арена',
     visualTheme: DEV_THEME,
   },
@@ -262,8 +262,8 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     id: 'staging',
     name: 'Staging / QA',
     subtitle: 'Проверка перед выкладкой',
-    startWave: 4,
-    endWave: 6,
+    startWave: 6,
+    endWave: 10,
     rule: 'Стойки-укрытия и сканер автотестов',
     visualTheme: STAGING_THEME,
   },
@@ -271,8 +271,8 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     id: 'preprod',
     name: 'Pre-Prod / Canary',
     subtitle: 'Канареечный контур',
-    startWave: 7,
-    endWave: 9,
+    startWave: 11,
+    endWave: 15,
     rule: 'Конвейеры и отключаемые секторы',
     visualTheme: PREPROD_THEME,
   },
@@ -280,7 +280,7 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     id: 'prod',
     name: 'Production, 18:00',
     subtitle: 'Вечерний релиз',
-    startWave: 10,
+    startWave: 16,
     endWave: null,
     rule: 'Аварийная арена Production',
     visualTheme: PROD_THEME,
@@ -293,9 +293,9 @@ export function isStageId(value: string): value is StageId {
 
 export function stageIdForWave(wave: number): StageId {
   const n = Math.max(1, Math.floor(wave));
-  if (n <= 3) return 'dev';
-  if (n <= 6) return 'staging';
-  if (n <= 9) return 'preprod';
+  if (n <= 5) return 'dev';
+  if (n <= 10) return 'staging';
+  if (n <= 15) return 'preprod';
   return 'prod';
 }
 
@@ -309,7 +309,7 @@ export function stageOrdinal(id: StageId): number {
 
 export function isLastWaveOfStage(wave: number): boolean {
   const n = Math.floor(wave);
-  return n === 3 || n === 6 || n === 9;
+  return n === 5 || n === 10 || n === 15;
 }
 
 export function isFirstWaveOfStage(wave: number): boolean {
@@ -393,7 +393,7 @@ export const BOSS_COVER_RADIUS = 2.4;
 export const ENEMY_BULLET_COVER_RADIUS = 0.28;
 
 export const SCANNER_INTERVAL = 9;
-export const SCANNER_FIRST_DELAY_WAVE4 = 5;
+export const SCANNER_FIRST_DELAY_STAGING = 5;
 export const SCANNER_WARN_DURATION = 1.4;
 export const SCANNER_ACTIVE_DURATION = 0.45;
 export const SCANNER_WIDTH = 2.4;
@@ -662,9 +662,9 @@ export function conveyorPush(
 
 export function shouldOpenGatesAfterWave(wave: number, endless: boolean): boolean {
   const n = Math.floor(wave);
-  if (n === 10 && !endless) return false;
-  if (n === 3 || n === 6 || n === 9) return true;
-  return endless && n >= 12 && n % 3 === 0;
+  if (n === 20 && !endless) return false;
+  if (n === 5 || n === 10 || n === 15) return true;
+  return endless && n >= 20 && n % 5 === 0;
 }
 
 export function nextStageAfterWave(wave: number): StageId {
@@ -695,7 +695,7 @@ export function nearestGate(px: number, pz: number, gates: readonly GatePlacemen
 }
 
 export function firstScannerDelayForWave(wave: number): number {
-  return Math.floor(wave) === 4 ? SCANNER_FIRST_DELAY_WAVE4 : SCANNER_INTERVAL;
+  return Math.floor(wave) === getStage('staging').startWave ? SCANNER_FIRST_DELAY_STAGING : SCANNER_INTERVAL;
 }
 
 function lerpChannel(a: number, b: number, t: number): number {

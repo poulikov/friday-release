@@ -1491,7 +1491,7 @@ export class FridayGame {
     const stageThreats = this.forecastStageThreats(w);
     if (w % 5 === 0) {
       return dealThreats.concat(stageThreats).concat([
-        { text: w >= 15 ? 'БОСС: Монолит Продакшна + миньоны' : w >= 10 ? 'БОСС: Король Техдолга + миньоны' : 'БОСС: Легаси-Монолит', fresh: true },
+        { text: w >= 20 ? 'БОСС: Техдолг Продакшна + миньоны' : w >= 15 ? 'БОСС: Монолит Продакшна + миньоны' : w >= 10 ? 'БОСС: Король Техдолга + миньоны' : 'БОСС: Легаси-Монолит', fresh: true },
       ]);
     }
     const list: { text: string; fresh: boolean }[] = [];
@@ -2918,7 +2918,7 @@ export class FridayGame {
     this.covers = coversForStage(this.stageId);
     this.resetEnvironmentHazards();
     this.syncCoverMeshes();
-    if (this.stageId === 'preprod' && this.wave >= 7 && !this.gatePhase) {
+    if (this.stageId === 'preprod' && this.wave >= getStage('preprod').startWave && !this.gatePhase) {
       this.announceNewThreat(
         'conveyor',
         'НОВАЯ УГРОЗА: КОНВЕЙЕР',
@@ -3925,6 +3925,7 @@ export class FridayGame {
   }
 
   private bossNameForWave(wave: number): string {
+    if (wave >= 20) return 'Техдолг Продакшна';
     if (wave >= 15) return 'Монолит Продакшна';
     if (wave >= 10) return 'Король Техдолга';
     return 'Легаси-Монолит';
