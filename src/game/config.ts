@@ -36,6 +36,21 @@ export const BOSS_DPS_PER_SEC_RATIO = 0.14;
 export const BOSS_DPS_OVERFLOW_MUL = 0.35;
 export const BOSS_DAMAGE_FLOOR_RATIO = 0.3;
 
+/** Boss intro, HP phase gates, and phase-shift knockback. */
+export const BOSS_INTRO_SEC = 1.4;
+export const BOSS_PHASE_SHIFT_SEC = 0.8;
+export const BOSS_PHASE2_HP_RATIO = 0.66;
+export const BOSS_PHASE3_HP_RATIO = 0.33;
+export const BOSS_PHASE2_PAUSE_MUL = 0.8;
+export const BOSS_PHASE3_PAUSE_MUL = 0.65;
+export const BOSS_PHASE3_SUMMON_BONUS = 2;
+export const BOSS_PHASE_KNOCKBACK_RADIUS = 9;
+export const BOSS_PHASE_KNOCKBACK_SEC = 0.18;
+export const BOSS_PHASE_KNOCKBACK_SPEED = 32;
+export const BOSS_FIRST_ATTACK_CD = 2.2;
+export const BOSS_RING2_WINDUP_SEC = 0.42;
+export const BOSS_CHARGE2_WINDUP_SEC = 0.55;
+
 export type DifficultyId = 'intern' | 'devops' | 'hardcore';
 
 export interface DifficultySpec {
