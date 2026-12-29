@@ -5,10 +5,23 @@ import { AudioSystem, type SfxName } from './audio';
 import { CareerStore, WEAPONS, getWeaponSpec, type CareerView, type WeaponId } from './career';
 import {
   ARENA_RADIUS,
+  BOSS_CHARGE2_WINDUP_SEC,
   BOSS_DAMAGE_FLOOR_RATIO,
   BOSS_DPS_OVERFLOW_MUL,
   BOSS_DPS_PER_SEC_RATIO,
   BOSS_DPS_WINDOW_SEC,
+  BOSS_FIRST_ATTACK_CD,
+  BOSS_INTRO_SEC,
+  BOSS_PHASE2_HP_RATIO,
+  BOSS_PHASE2_PAUSE_MUL,
+  BOSS_PHASE3_HP_RATIO,
+  BOSS_PHASE3_PAUSE_MUL,
+  BOSS_PHASE3_SUMMON_BONUS,
+  BOSS_PHASE_KNOCKBACK_RADIUS,
+  BOSS_PHASE_KNOCKBACK_SEC,
+  BOSS_PHASE_KNOCKBACK_SPEED,
+  BOSS_PHASE_SHIFT_SEC,
+  BOSS_RING2_WINDUP_SEC,
   BOSS_VOLLEY_CAP_RATIO,
   BOSS_VOLLEY_HIT_MUL,
   COLORS,
@@ -268,6 +281,9 @@ export interface HudSnapshot {
   bossActive: boolean;
   bossHpPct: number;
   bossName: string;
+  bossIntro: boolean;
+  bossPhase: number;
+  bossInvulnerable: boolean;
   endless: boolean;
   banner: BannerInfo | null;
   hint: string | null;
@@ -805,7 +821,7 @@ export class FridayGame {
   private bossZ = 0;
   private bossHp = 1;
   private bossMaxHp = 1;
-  private bossState: 'idle' | 'windupRing' | 'windupCharge' | 'charge' | 'summon' | 'recover' = 'idle';
+  private bossState: 'idle' | 'windupRing' | 'windupRing2' | 'windupCharge' | 'charge' | 'summon' | 'recover' = 'idle';
   private bossTimer = 0;
   private bossCd = 1.5;
   private bossAngle = 0;
@@ -815,6 +831,13 @@ export class FridayGame {
   private bossHitFlash = 0;
   private bossFreeze = 0;
   private bossName = 'Легаси-Монолит';
+  private bossIntroTimer = 0;
+  private bossPhase = 1;
+  private bossPhaseShiftTimer = 0;
+  private bossChargesLeft = 0;
+  private bossKnockX = 0;
+  private bossKnockZ = 0;
+  private bossKnockTimer = 0;
 
   private upgrades: Partial<Record<UpgradeKey, number>> = {};
   private unlockedEvolutions = new Set<EvolutionId>();
@@ -1278,6 +1301,9 @@ export class FridayGame {
       bossActive: this.bossActive,
       bossHpPct: this.bossActive ? Math.max(0, this.bossHp / this.bossMaxHp) : 0,
       bossName: this.bossName,
+      bossIntro: this.bossIntroActive(),
+      bossPhase: this.bossActive ? this.bossPhase : 0,
+      bossInvulnerable: this.bossIsInvulnerable(),
       endless: this.endless,
       banner: this.bannerTimer > 0 ? this.bannerData : null,
       hint: this.hintText,
@@ -2547,6 +2573,18 @@ export class FridayGame {
     wave: number;
     gameTime: number;
     paused: boolean;
+    intro: boolean;
+    introTimer: number;
+    phase: number;
+    phaseShiftTimer: number;
+    invulnerable: boolean;
+    state: string;
+    cd: number;
+    x: number;
+    z: number;
+    pendingPortals: number;
+    enemyCount: number;
+    enemyBulletCount: number;
     nextVolleyId: number;
     volleyCount: number;
     dpsWindowSec: number;
@@ -2564,6 +2602,18 @@ export class FridayGame {
       wave: this.wave,
       gameTime: this.runTime,
       paused: this._state === 'paused',
+      intro: this.bossIntroActive(),
+      introTimer: this.bossIntroTimer,
+      phase: this.bossActive ? this.bossPhase : 0,
+      phaseShiftTimer: this.bossPhaseShiftTimer,
+      invulnerable: this.bossIsInvulnerable(),
+      state: this.bossState,
+      cd: this.bossCd,
+      x: this.bossX,
+      z: this.bossZ,
+      pendingPortals: this.pendingPortalCount(),
+      enemyCount: this.enemies.length,
+      enemyBulletCount: this.eBullets.length,
       nextVolleyId: this.nextVolleyId,
       volleyCount: this.bossVolleyHits.size,
       dpsWindowSec: BOSS_DPS_WINDOW_SEC,
@@ -2609,6 +2659,22 @@ export class FridayGame {
     if (!this.bossActive) return;
     if (maxHp !== undefined) this.bossMaxHp = Math.max(1, maxHp);
     this.bossHp = Math.max(0, Math.min(this.bossMaxHp, hp));
+    this.emit();
+  }
+
+  debugSetBossHpRatio(ratio: number): void {
+    if (!this.bossActive) return;
+    const clamped = Math.max(0, Math.min(1, ratio));
+    this.bossHp = this.bossMaxHp * clamped;
+    this.applyBossPhaseThresholds();
+    this.emit();
+  }
+
+  debugSkipBossIntro(): void {
+    if (!this.bossActive || this.bossIntroTimer <= 0) return;
+    this.bossIntroTimer = 0;
+    this.bossState = 'idle';
+    this.bossCd = BOSS_FIRST_ATTACK_CD;
     this.emit();
   }
 
@@ -2670,7 +2736,7 @@ export class FridayGame {
     for (const p of this.portals) p.active = false;
     this.bossActive = false;
     this.bossRig.root.visible = false;
-    this.resetBossAntiOneshot();
+    this.resetBossEncounter();
     for (const v of this.vents) v.active = false;
     this.pendingBombBlasts.length = 0;
   }
@@ -3186,7 +3252,7 @@ export class FridayGame {
     }
     this.secondWindReady = (this.upgrades.secondwind ?? 0) > 0;
     this.clearEvolutionRuntime();
-    this.resetBossAntiOneshot();
+    this.resetBossEncounter();
     this.beginWaveIncident();
     this.applyPendingElitePenalty();
     this.applyDealWaveStartEffects();
@@ -3802,6 +3868,98 @@ export class FridayGame {
     this.nextVolleyId = 1;
   }
 
+  private resetBossEncounter(): void {
+    this.bossIntroTimer = 0;
+    this.bossPhase = 1;
+    this.bossPhaseShiftTimer = 0;
+    this.bossChargesLeft = 0;
+    this.bossKnockTimer = 0;
+    this.bossKnockX = 0;
+    this.bossKnockZ = 0;
+    this.resetBossAntiOneshot();
+  }
+
+  private bossIntroActive(): boolean {
+    return this.bossActive && this.bossIntroTimer > 0;
+  }
+
+  private bossIsInvulnerable(): boolean {
+    return this.bossActive && (this.bossIntroTimer > 0 || this.bossPhaseShiftTimer > 0);
+  }
+
+  private bossAttackPause(): number {
+    const base = Math.max(1.15, 2.15 - this.wave * 0.03);
+    if (this.bossPhase >= 3) return base * BOSS_PHASE3_PAUSE_MUL;
+    if (this.bossPhase === 2) return base * BOSS_PHASE2_PAUSE_MUL;
+    return base;
+  }
+
+  private interruptBossAttack(): void {
+    this.bossState = 'idle';
+    this.bossTimer = 0;
+    this.bossChargesLeft = 0;
+  }
+
+  private knockbackPlayerFromBoss(): void {
+    const dx = this.px - this.bossX;
+    const dz = this.pz - this.bossZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist > BOSS_PHASE_KNOCKBACK_RADIUS) return;
+    if (dist > 1e-4) {
+      this.bossKnockX = dx / dist;
+      this.bossKnockZ = dz / dist;
+    } else {
+      this.bossKnockX = Math.sin(this.bossAngle + Math.PI);
+      this.bossKnockZ = Math.cos(this.bossAngle + Math.PI);
+    }
+    this.bossKnockTimer = BOSS_PHASE_KNOCKBACK_SEC;
+  }
+
+  private beginBossPhaseShift(nextPhase: number): void {
+    this.bossPhase = nextPhase;
+    this.bossPhaseShiftTimer = BOSS_PHASE_SHIFT_SEC;
+    this.interruptBossAttack();
+    this.knockbackPlayerFromBoss();
+    this.addShockwave(this.bossX, this.bossZ, 9, 0xff4b63, 0.4);
+    this.shake = Math.max(this.shake, 0.55);
+  }
+
+  private applyBossPhaseThresholds(): boolean {
+    if (!this.bossActive || this.bossIntroTimer > 0 || this.bossPhaseShiftTimer > 0) return false;
+    if (this.bossPhase === 1 && this.bossHp <= this.bossMaxHp * BOSS_PHASE2_HP_RATIO) {
+      this.bossHp = this.bossMaxHp * BOSS_PHASE2_HP_RATIO;
+      this.beginBossPhaseShift(2);
+      return true;
+    }
+    if (this.bossPhase === 2 && this.bossHp <= this.bossMaxHp * BOSS_PHASE3_HP_RATIO) {
+      this.bossHp = this.bossMaxHp * BOSS_PHASE3_HP_RATIO;
+      this.beginBossPhaseShift(3);
+      return true;
+    }
+    return false;
+  }
+
+  private fireBossRing(angleOffset: number, includeAimedFan: boolean): void {
+    const diff = DIFFICULTIES[this.difficulty];
+    const dxp = this.px - this.bossX;
+    const dzp = this.pz - this.bossZ;
+    const count = 16 + Math.min(12, this.wave);
+    const off = this.ambientTime + angleOffset;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + off;
+      const sp = 9.5 + this.wave * 0.12;
+      this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * sp, Math.cos(a) * sp, 12 * diff.dmgMul);
+    }
+    if (includeAimedFan) {
+      const aimA = Math.atan2(dxp, dzp);
+      for (let f = -2; f <= 2; f++) {
+        const a = aimA + f * 0.16;
+        this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, 14 * diff.dmgMul);
+      }
+    }
+    this.audio.sfx('shoot');
+  }
+
   private pruneBossDpsWindow(): void {
     const cutoff = this.runTime - BOSS_DPS_WINDOW_SEC;
     let drop = 0;
@@ -3886,7 +4044,7 @@ export class FridayGame {
     this.bossActive = true;
     this.bossSpawned = true;
     this.bossName = this.bossNameForWave(this.wave);
-    this.resetBossAntiOneshot();
+    this.resetBossEncounter();
     this.bossMaxHp = (720 + this.wave * 210) * diff.hpMul;
     if (this.activeGateEffect === 'urgentPatch') this.bossMaxHp *= URGENT_PATCH_HP_MUL;
     if (this.takenDeals.has('prodCredit') && this.wave === this.prodCreditPaybackAt) {
@@ -3906,8 +4064,12 @@ export class FridayGame {
     this.prevBossX = this.bossX;
     this.prevBossZ = this.bossZ;
     this.bossState = 'idle';
-    this.bossCd = 2.2;
+    this.bossCd = BOSS_FIRST_ATTACK_CD;
     this.bossAttackIdx = 0;
+    this.bossIntroTimer = BOSS_INTRO_SEC;
+    this.bossPhase = 1;
+    this.bossPhaseShiftTimer = 0;
+    this.bossChargesLeft = 0;
     this.bossAngle = Math.atan2(this.px - this.bossX, this.pz - this.bossZ);
     this.prevBossAngle = this.bossAngle;
     this.bossHitFlash = 0;
@@ -3922,16 +4084,29 @@ export class FridayGame {
 
   private damageBoss(amount: number, hitX: number, hitZ: number, volleyId = 0): void {
     if (!this.bossActive) return;
+    if (this.bossIsInvulnerable()) {
+      this.lastBossDamageCalc = {
+        originalDamage: Math.max(0, amount),
+        volleyId,
+        volleyHitIndex: 0,
+        diminishingMul: 1,
+        volleyCapTriggered: false,
+        dpsLimitTriggered: false,
+        finalDamage: 0,
+      };
+      return;
+    }
     const calc = this.resolveBossDamage(amount, volleyId);
     this.lastBossDamageCalc = calc;
     if (calc.finalDamage > 0) this.bossDpsSamples.push({ t: this.runTime, amount: calc.finalDamage });
     this.bossHp -= calc.finalDamage;
     this.bossHitFlash = 0.1;
     this.spawnBurst(hitX, 2.2, hitZ, 3, 0xc6ff3e, 6);
-    if (this.bossHp <= 0) {
+    if (this.applyBossPhaseThresholds()) return;
+    if (this.bossHp <= 0 && this.bossPhase >= 3) {
       this.bossActive = false;
       this.bossRig.root.visible = false;
-      this.resetBossAntiOneshot();
+      this.resetBossEncounter();
       this.killsTotal++;
       this.career.bump('bossesKilled');
       this.awardXp(140);
@@ -4684,6 +4859,12 @@ export class FridayGame {
       }
     }
 
+    if (this.bossKnockTimer > 0) {
+      this.bossKnockTimer = Math.max(0, this.bossKnockTimer - dt);
+      this.px += this.bossKnockX * BOSS_PHASE_KNOCKBACK_SPEED * dt;
+      this.pz += this.bossKnockZ * BOSS_PHASE_KNOCKBACK_SPEED * dt;
+    }
+
     // Arena circle clamp
     const r = Math.hypot(this.px, this.pz);
     if (r > PLAYER_LIMIT) {
@@ -4863,6 +5044,7 @@ export class FridayGame {
         }
         this.queuePortal(99, bx, bz, 1.8);
       }
+      if (this.bossIntroActive()) return;
       this.minionTimer -= dt;
       const mobile = window.innerWidth < 700;
       const minionCap = mobile ? 9 : 14;
@@ -4901,6 +5083,7 @@ export class FridayGame {
   private updatePortals(dt: number): void {
     for (const p of this.portals) {
       if (!p.active) continue;
+      if (p.kind !== 99 && this.bossIntroActive()) continue;
       p.timer -= dt;
       if (p.timer <= 0) {
         p.active = false;
@@ -6007,7 +6190,21 @@ export class FridayGame {
     const dist = Math.hypot(dxp, dzp) || 0.001;
     const diff = DIFFICULTIES[this.difficulty];
 
-    if (this.bossFreeze <= 0) {
+    if (this.bossIntroTimer > 0) {
+      this.bossIntroTimer = Math.max(0, this.bossIntroTimer - dt);
+      this.bossAngle = Math.atan2(dxp, dzp);
+      if (this.bossIntroTimer <= 0) {
+        this.bossState = 'idle';
+        this.bossCd = BOSS_FIRST_ATTACK_CD;
+      }
+    } else if (this.bossPhaseShiftTimer > 0) {
+      this.bossPhaseShiftTimer = Math.max(0, this.bossPhaseShiftTimer - dt);
+      this.bossAngle = Math.atan2(dxp, dzp);
+      if (this.bossPhaseShiftTimer <= 0) {
+        this.bossState = 'idle';
+        this.bossCd = this.bossAttackPause();
+      }
+    } else if (this.bossFreeze <= 0) {
       if (this.bossState === 'idle') {
         const targetA = Math.atan2(dxp, dzp);
         this.bossAngle = targetA;
@@ -6027,6 +6224,7 @@ export class FridayGame {
             this.bossTimer = 0.95;
             this.bossChargeX = dxp / dist;
             this.bossChargeZ = dzp / dist;
+            this.bossChargesLeft = this.bossPhase >= 3 ? 1 : 0;
           } else {
             this.bossState = 'summon';
             this.bossTimer = 0.9;
@@ -6036,20 +6234,21 @@ export class FridayGame {
         this.bossTimer -= dt;
         this.bossAngle = Math.atan2(dxp, dzp);
         if (this.bossTimer <= 0) {
+          this.fireBossRing(0, true);
+          if (this.bossPhase >= 2) {
+            this.bossState = 'windupRing2';
+            this.bossTimer = BOSS_RING2_WINDUP_SEC;
+          } else {
+            this.bossState = 'recover';
+            this.bossTimer = 0.85;
+          }
+        }
+      } else if (this.bossState === 'windupRing2') {
+        this.bossTimer -= dt;
+        this.bossAngle = Math.atan2(dxp, dzp);
+        if (this.bossTimer <= 0) {
           const count = 16 + Math.min(12, this.wave);
-          const off = this.ambientTime;
-          for (let i = 0; i < count; i++) {
-            const a = (i / count) * Math.PI * 2 + off;
-            const sp = 9.5 + this.wave * 0.12;
-            this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * sp, Math.cos(a) * sp, 12 * diff.dmgMul);
-          }
-          // Aimed fan at player
-          const aimA = Math.atan2(dxp, dzp);
-          for (let f = -2; f <= 2; f++) {
-            const a = aimA + f * 0.16;
-            this.spawnEnemyBullet(this.bossX, this.bossZ, Math.sin(a) * 14, Math.cos(a) * 14, 14 * diff.dmgMul);
-          }
-          this.audio.sfx('shoot');
+          this.fireBossRing(Math.PI / count, false);
           this.bossState = 'recover';
           this.bossTimer = 0.85;
         }
@@ -6080,13 +6279,25 @@ export class FridayGame {
           }
           this.addShockwave(this.bossX, this.bossZ, 8, 0xff4b63, 0.45);
           this.shake = Math.max(this.shake, 0.6);
-          this.bossState = 'recover';
-          this.bossTimer = 0.95;
+          if (this.bossChargesLeft > 0) {
+            this.bossChargesLeft -= 1;
+            const ndx = this.px - this.bossX;
+            const ndz = this.pz - this.bossZ;
+            const nd = Math.hypot(ndx, ndz) || 0.001;
+            this.bossChargeX = ndx / nd;
+            this.bossChargeZ = ndz / nd;
+            this.bossState = 'windupCharge';
+            this.bossTimer = BOSS_CHARGE2_WINDUP_SEC;
+          } else {
+            this.bossState = 'recover';
+            this.bossTimer = 0.95;
+          }
         }
       } else if (this.bossState === 'summon') {
         this.bossTimer -= dt;
         if (this.bossTimer <= 0) {
-          const minions = 4 + Math.min(3, Math.floor(this.wave / 5));
+          let minions = 4 + Math.min(3, Math.floor(this.wave / 5));
+          if (this.bossPhase >= 3) minions += BOSS_PHASE3_SUMMON_BONUS;
           for (let i = 0; i < minions; i++) {
             const a = (i / minions) * Math.PI * 2;
             this.queuePortal(i % 2 === 0 ? K_NULL : K_RUNNER, this.bossX + Math.sin(a) * 5.5, this.bossZ + Math.cos(a) * 5.5, 1.1);
@@ -6102,7 +6313,7 @@ export class FridayGame {
         this.bossTimer -= dt;
         if (this.bossTimer <= 0) {
           this.bossState = 'idle';
-          this.bossCd = Math.max(1.15, 2.15 - this.wave * 0.03);
+          this.bossCd = this.bossAttackPause();
         }
       }
     }

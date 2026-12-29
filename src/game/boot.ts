@@ -98,6 +98,8 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     lastBossDamage: () => current?.debugLastBossDamage(),
     bossDpsBuffer: () => current?.debugBossDpsBuffer(),
     setBossHp: (hp: number, maxHp?: number) => current?.debugSetBossHp(hp, maxHp),
+    setBossHpRatio: (ratio: number) => current?.debugSetBossHpRatio(ratio),
+    skipBossIntro: () => current?.debugSkipBossIntro(),
     damageBossVolley: (hitCount: number, hitDamage: number) => current?.debugDamageBossVolley(hitCount, hitDamage),
     hotfix: () => {
       const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
