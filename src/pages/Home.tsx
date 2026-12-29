@@ -481,7 +481,11 @@ export default function Home() {
 
             <div className="hud-wave">
               <div className="wave-pill">
-                <strong>ВОЛНА {snap.wave}{!snap.endless && snap.wave <= snap.victoryWave ? `/${snap.victoryWave}` : ' · ∞'}</strong>
+                <strong>
+                  {snap.endless
+                    ? `${snap.loopLabel} · ВОЛНА ${snap.wave} · ∞`
+                    : `ВОЛНА ${snap.wave}${snap.wave <= snap.victoryWave ? `/${snap.victoryWave}` : ''}`}
+                </strong>
                 <span className="wave-title-text">{snap.waveTitle}</span>
               </div>
               <div className="hud-stage" data-hud-stage="true">
@@ -974,6 +978,7 @@ export default function Home() {
                 <strong>Ур. {snap.career.level} · {snap.career.rank}</strong>
               </div>
               <div className="career-mini-bar big"><div style={{ width: `${snap.career.xpPct}%` }} /></div>
+              <div className="career-loop-best" data-best-loop="true">Лучший цикл: <strong>v{snap.career.bestLoop}.0</strong></div>
               {snap.runUnlocks.length > 0 && (
                 <div className="unlock-chips">
                   {snap.runUnlocks.map((u) => <span key={u}>{u}</span>)}
@@ -1018,6 +1023,7 @@ export default function Home() {
                 <strong>Ур. {snap.career.level} · {snap.career.rank}</strong>
               </div>
               <div className="career-mini-bar big"><div style={{ width: `${snap.career.xpPct}%` }} /></div>
+              <div className="career-loop-best" data-best-loop="true">Лучший цикл: <strong>v{snap.career.bestLoop}.0</strong></div>
               {snap.runUnlocks.length > 0 && (
                 <div className="unlock-chips">
                   {snap.runUnlocks.map((u) => <span key={u}>{u}</span>)}
@@ -1077,6 +1083,7 @@ export default function Home() {
                   <span>Боссов: <strong>{career.bossesKilled}</strong></span>
                   <span>Лучшее комбо: <strong>{career.bestCombo}</strong></span>
                   <span>Медали: <strong>{career.medalsEarned}/{career.medalsTotal}</strong></span>
+                  <span data-best-loop="true">Лучший цикл: <strong>v{career.bestLoop}.0</strong></span>
                 </div>
               </div>
             </div>

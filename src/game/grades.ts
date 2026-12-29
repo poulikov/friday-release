@@ -126,10 +126,14 @@ export interface VictoryGoalView {
   detail: string;
 }
 
+const CYCLE_GOAL_TITLE = 'Новый цикл: Релиз v2.0';
+const CYCLE_GOAL_DETAIL = 'Продолжи смену: пайплайн начнётся заново на Dev / Local, волны 21+.';
+
 export function buildVictoryGoal(
   newlyUnlocked: GradeId | null,
   medals: readonly string[],
   playedGrade: GradeId = DEFAULT_GRADE,
+  gradeAlreadyCleared = false,
 ): VictoryGoalView {
   if (newlyUnlocked) {
     const grade = getGrade(newlyUnlocked);
@@ -144,7 +148,14 @@ export function buildVictoryGoal(
     return {
       kind: 'complete',
       title: 'Все грейды пройдены',
-      detail: 'Продолжи смену в бесконечном режиме.',
+      detail: CYCLE_GOAL_TITLE,
+    };
+  }
+  if (gradeAlreadyCleared) {
+    return {
+      kind: 'next',
+      title: CYCLE_GOAL_TITLE,
+      detail: CYCLE_GOAL_DETAIL,
     };
   }
   const next = GRADES.find((grade) => !medals.includes(grade.id));
@@ -158,6 +169,6 @@ export function buildVictoryGoal(
   return {
     kind: 'complete',
     title: 'Все грейды пройдены',
-    detail: 'Продолжи смену в бесконечном режиме.',
+    detail: CYCLE_GOAL_TITLE,
   };
 }

@@ -9,6 +9,74 @@ export const STAGE_IDS: readonly StageId[] = ['dev', 'staging', 'preprod', 'prod
 
 export const STAGE_TRANSITION_DURATION = 1.2;
 
+/** Campaign and each endless loop last this many waves. */
+export const WAVES_PER_LOOP = 20;
+
+/** Linear loop HP: +25% per loop after the first. */
+export const LOOP_HP_STEP = 0.25;
+/** Linear loop damage: +8% per loop after the first. */
+export const LOOP_DAMAGE_STEP = 0.08;
+/** Linear loop spawn-interval cut: −5% per loop after the first. */
+export const LOOP_SPAWN_INTERVAL_STEP = 0.05;
+/** Spawn interval never drops below 70% of the unlooped base. */
+export const LOOP_SPAWN_INTERVAL_FLOOR = 0.7;
+
+export function loopForWave(wave: number): number {
+  const n = Math.max(1, Math.floor(wave));
+  return Math.floor((n - 1) / WAVES_PER_LOOP) + 1;
+}
+
+export function localWaveForWave(wave: number): number {
+  const n = Math.max(1, Math.floor(wave));
+  return ((n - 1) % WAVES_PER_LOOP) + 1;
+}
+
+export function waveForLoopLocal(loop: number, localWave: number): number {
+  const safeLoop = Math.max(1, Math.floor(loop));
+  const safeLocal = Math.max(1, Math.min(WAVES_PER_LOOP, Math.floor(localWave)));
+  return (safeLoop - 1) * WAVES_PER_LOOP + safeLocal;
+}
+
+export function loopHudLabel(loop: number): string {
+  return `v${Math.max(1, Math.floor(loop))}.0`;
+}
+
+export function loopReleaseName(loop: number): string {
+  return `Релиз ${loopHudLabel(loop)}`;
+}
+
+/** `1 + 0.25 * (loop - 1)` — loop 1 is 1.00, loop 2 is 1.25, loop 3 is 1.50. */
+export function loopHpMul(loop: number): number {
+  return 1 + LOOP_HP_STEP * Math.max(0, Math.floor(loop) - 1);
+}
+
+/** `1 + 0.08 * (loop - 1)` — loop 1 is 1.00, loop 2 is 1.08. */
+export function loopDamageMul(loop: number): number {
+  return 1 + LOOP_DAMAGE_STEP * Math.max(0, Math.floor(loop) - 1);
+}
+
+/** `max(0.70, 1 - 0.05 * (loop - 1))` — floor reached on loop 7. */
+export function loopSpawnIntervalMul(loop: number): number {
+  return Math.max(LOOP_SPAWN_INTERVAL_FLOOR, 1 - LOOP_SPAWN_INTERVAL_STEP * Math.max(0, Math.floor(loop) - 1));
+}
+
+export function loopCycleBossName(loop: number): string {
+  const n = Math.max(1, Math.floor(loop));
+  if (n <= 1) return 'Техдолг Продакшна';
+  if (n === 2) return 'Техдолг Продакшна v2.0';
+  if (n === 3) return 'Аудит Бесконечности';
+  return `Техдолг Продакшна v${n}.0`;
+}
+
+export function bossNameForWave(wave: number): string {
+  const local = localWaveForWave(wave);
+  const loop = loopForWave(wave);
+  if (local >= 20) return loopCycleBossName(loop);
+  if (local >= 15) return 'Монолит Продакшна';
+  if (local >= 10) return 'Король Техдолга';
+  return 'Легаси-Монолит';
+}
+
 export interface StageFloorPaint {
   fill: string;
   grid: string;
@@ -61,7 +129,7 @@ export interface StageDescriptor {
   name: string;
   subtitle: string;
   startWave: number;
-  /** Last campaign wave of the stage. `null` means the stage continues in endless mode. */
+  /** Last local wave of the stage inside a 20-wave loop. */
   endWave: number | null;
   /** Short arena-rule copy for HUD, pause, banners, and the next-wave forecast. */
   rule: string;
@@ -281,7 +349,7 @@ export const STAGES: Record<StageId, StageDescriptor> = {
     name: 'Production, 18:00',
     subtitle: 'Вечерний релиз',
     startWave: 16,
-    endWave: null,
+    endWave: 20,
     rule: 'Аварийная арена Production',
     visualTheme: PROD_THEME,
   },
@@ -292,7 +360,7 @@ export function isStageId(value: string): value is StageId {
 }
 
 export function stageIdForWave(wave: number): StageId {
-  const n = Math.max(1, Math.floor(wave));
+  const n = localWaveForWave(wave);
   if (n <= 5) return 'dev';
   if (n <= 10) return 'staging';
   if (n <= 15) return 'preprod';
@@ -308,13 +376,13 @@ export function stageOrdinal(id: StageId): number {
 }
 
 export function isLastWaveOfStage(wave: number): boolean {
-  const n = Math.floor(wave);
+  const n = localWaveForWave(wave);
   return n === 5 || n === 10 || n === 15;
 }
 
 export function isFirstWaveOfStage(wave: number): boolean {
-  const n = Math.floor(wave);
-  return n === getStage(stageIdForWave(n)).startWave;
+  const n = localWaveForWave(wave);
+  return n === getStage(stageIdForWave(wave)).startWave;
 }
 
 export function stageWaveRangeLabel(id: StageId): string {
@@ -661,10 +729,10 @@ export function conveyorPush(
 }
 
 export function shouldOpenGatesAfterWave(wave: number, endless: boolean): boolean {
-  const n = Math.floor(wave);
-  if (n === 20 && !endless) return false;
-  if (n === 5 || n === 10 || n === 15) return true;
-  return endless && n >= 20 && n % 5 === 0;
+  const local = localWaveForWave(wave);
+  if (local === 5 || local === 10 || local === 15) return true;
+  // Last wave of a loop: campaign victory stays on the win screen; endless opens gates into the next loop.
+  return local === 20 && endless;
 }
 
 export function nextStageAfterWave(wave: number): StageId {
@@ -695,7 +763,7 @@ export function nearestGate(px: number, pz: number, gates: readonly GatePlacemen
 }
 
 export function firstScannerDelayForWave(wave: number): number {
-  return Math.floor(wave) === getStage('staging').startWave ? SCANNER_FIRST_DELAY_STAGING : SCANNER_INTERVAL;
+  return localWaveForWave(wave) === getStage('staging').startWave ? SCANNER_FIRST_DELAY_STAGING : SCANNER_INTERVAL;
 }
 
 function lerpChannel(a: number, b: number, t: number): number {

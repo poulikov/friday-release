@@ -318,6 +318,7 @@ export interface CareerData {
   maxUnlockedGrade: GradeId;
   selectedGrade: GradeId;
   gradeMedals: GradeId[];
+  bestLoop: number;
 }
 
 export interface MeritProgressView {
@@ -353,6 +354,7 @@ export interface CareerView {
   maxUnlockedGrade: GradeId;
   selectedGrade: GradeId;
   gradeMedals: GradeId[];
+  bestLoop: number;
 }
 
 const STORAGE_KEY = 'fridayRelease.career.v1';
@@ -376,7 +378,9 @@ export type CareerCounter =
   | 'dashesUsed'
   | 'coffeesUsed';
 
-export type CareerBest = 'bestCombo' | 'bestWaveEver' | 'maxScoreEver';
+export type CareerBest = 'bestCombo' | 'bestWaveEver' | 'maxScoreEver' | 'bestLoop';
+
+const MAX_LOOP = 1_000_000;
 
 function defaultCareer(): CareerData {
   return {
@@ -399,6 +403,7 @@ function defaultCareer(): CareerData {
     maxUnlockedGrade: DEFAULT_GRADE,
     selectedGrade: DEFAULT_GRADE,
     gradeMedals: [],
+    bestLoop: 1,
   };
 }
 
@@ -456,6 +461,7 @@ export function sanitizeCareer(input: unknown): CareerData {
     maxUnlockedGrade: isGradeId(input.maxUnlockedGrade) ? input.maxUnlockedGrade : base.maxUnlockedGrade,
     selectedGrade: DEFAULT_GRADE,
     gradeMedals: sanitizeIdList<GradeId>(input.gradeMedals, GRADE_IDS_ALLOWED),
+    bestLoop: sanitizeNonNegInt(input.bestLoop, base.bestLoop, 1, MAX_LOOP),
   };
 
   if (isGradeId(input.selectedGrade) && isGradeUnlocked(input.selectedGrade, data.maxUnlockedGrade)) {
@@ -537,9 +543,9 @@ export class CareerStore {
   }
 
   noteMax(stat: CareerBest, value: number): void {
-    const min = stat === 'bestWaveEver' ? 1 : 0;
-    const max = stat === 'maxScoreEver' ? MAX_SCORE : stat === 'bestWaveEver' ? MAX_WAVE : MAX_COUNTER;
-    const fallback = stat === 'bestWaveEver' ? 1 : 0;
+    const min = stat === 'bestWaveEver' || stat === 'bestLoop' ? 1 : 0;
+    const max = stat === 'maxScoreEver' ? MAX_SCORE : stat === 'bestWaveEver' ? MAX_WAVE : stat === 'bestLoop' ? MAX_LOOP : MAX_COUNTER;
+    const fallback = stat === 'bestWaveEver' || stat === 'bestLoop' ? 1 : 0;
     const current = sanitizeNonNegInt(this.data[stat], fallback, min, max);
     const next = sanitizeNonNegInt(value, current, min, max);
     this.data[stat] = Math.max(current, next);
@@ -656,6 +662,7 @@ export class CareerStore {
       maxUnlockedGrade: this.data.maxUnlockedGrade,
       selectedGrade: this.data.selectedGrade,
       gradeMedals: [...this.data.gradeMedals],
+      bestLoop: this.data.bestLoop,
     };
   }
 

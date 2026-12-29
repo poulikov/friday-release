@@ -68,9 +68,9 @@ const STAGE_BY_WAVE = {
   10: { id: "staging", name: "Staging / QA", hud: "2/4 · Staging / QA", rule: "Стойки-укрытия и сканер автотестов", range: "волны 6–10" },
   11: { id: "preprod", name: "Pre-Prod / Canary", hud: "3/4 · Pre-Prod / Canary", rule: "Конвейеры и отключаемые секторы", range: "волны 11–15" },
   15: { id: "preprod", name: "Pre-Prod / Canary", hud: "3/4 · Pre-Prod / Canary", rule: "Конвейеры и отключаемые секторы", range: "волны 11–15" },
-  16: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16+" },
-  20: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16+" },
-  21: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16+" },
+  16: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16–20" },
+  20: { id: "prod", name: "Production, 18:00", hud: "4/4 · Production, 18:00", rule: "Аварийная арена Production", range: "волны 16–20" },
+  21: { id: "dev", name: "Dev / Local", hud: "1/4 · Dev / Local", rule: "Просторная пустая арена", range: "волны 1–5" },
 };
 const GATE_HINT = "Забеги в один из шлюзов";
 const K_NULL = 0;
@@ -602,9 +602,11 @@ runtime = await readRuntime();
 assert(!coverHits(column, runtime.px, runtime.pz, PLAYER_RADIUS - 0.05), `player should not pass through a Production column, pos=${runtime.px.toFixed(2)},${runtime.pz.toFixed(2)}`);
 
 await debug.jump(21);
-await waitForTheme("prod");
-assert((await debug.stage()).id === "prod", "endless wave 21 should stay on prod");
-assert((await debug.covers()).length === 4, "endless Production should keep 4 columns");
+await waitForTheme("dev");
+assert((await debug.stage()).id === "dev", "endless wave 21 should start loop 2 on Dev / Local");
+assert((await debug.stage()).loop === 2 && (await debug.stage()).localWave === 1, `wave 21 should be loop 2 local wave 1, got ${JSON.stringify(await debug.stage())}`);
+assert((await debug.covers()).length === 0, "loop 2 Dev should have no cover obstacles");
+assert(((await page.locator(".hud-wave strong").textContent()) ?? "").includes("v2.0 · ВОЛНА 21 · ∞"), "endless HUD should show the loop next to the wave");
 
 // --- Gate opening order ---
 for (const wave of [5, 10, 15]) {
@@ -633,8 +635,10 @@ gateSnap = await debug.gate();
 assert(gateSnap.wave === 20 && gateSnap.stageId === "prod", `continuing after victory should open gates on wave 20, got ${JSON.stringify({ wave: gateSnap.wave, stage: gateSnap.stageId })}`);
 await debug.enterGate("coffeeRoom");
 await waitForPlaying();
-assert((await debug.stage()).id === "prod" && (await debug.stage()).wave === 21, "endless continuation should start wave 21 on Production");
+assert((await debug.stage()).id === "dev" && (await debug.stage()).wave === 21, "endless continuation should start wave 21 on Dev / Local");
 assert((await debug.hud()).endless === true, "continuation after victory should enter endless mode");
+assert((await debug.hud()).loop === 2, `continuation should enter loop 2, got ${(await debug.hud()).loop}`);
+assert(((await page.locator(".hud-wave strong").textContent()) ?? "").includes("v2.0 · ВОЛНА 21 · ∞"), "continuation HUD should show v2.0 · ВОЛНА 21 · ∞");
 
 await debug.start();
 await debug.jump(25);
@@ -643,11 +647,29 @@ await waitForUpgrade();
 await pickRegular();
 await waitForGatePhase();
 gateSnap = await debug.gate();
-assert(gateSnap.wave === 25 && gateSnap.stageId === "prod", `endless wave 25 should open gates on prod, got ${JSON.stringify({ wave: gateSnap.wave, stage: gateSnap.stageId })}`);
+assert(gateSnap.wave === 25 && gateSnap.stageId === "dev", `endless wave 25 should open gates on Dev, got ${JSON.stringify({ wave: gateSnap.wave, stage: gateSnap.stageId })}`);
 assert(gateSnap.gates.length === 2, "endless wave 25 should open two gates");
 await debug.enterGate("coffeeRoom");
 await waitForPlaying();
-assert((await debug.stage()).id === "prod" && (await debug.stage()).wave === 26, "after wave 25 gates the run should continue on prod wave 26");
+assert((await debug.stage()).id === "staging" && (await debug.stage()).wave === 26, "after wave 25 gates the run should continue on Staging wave 26");
+
+await debug.jump(31);
+await waitForTheme("preprod");
+assert((await debug.stage()).id === "preprod" && (await debug.stage()).localWave === 11, "loop 2 wave 31 should be Pre-Prod local wave 11");
+await debug.jump(36);
+await waitForTheme("prod");
+assert((await debug.stage()).id === "prod" && (await debug.stage()).localWave === 16, "loop 2 wave 36 should be Production local wave 16");
+await debug.jump(40);
+await debug.clearWave();
+await waitForUpgrade();
+await pickRegular();
+await waitForGatePhase();
+gateSnap = await debug.gate();
+assert(gateSnap.wave === 40 && gateSnap.stageId === "prod", `loop 2 finale should open gates on wave 40, got ${JSON.stringify({ wave: gateSnap.wave, stage: gateSnap.stageId })}`);
+await debug.enterGate("coffeeRoom");
+await waitForPlaying();
+assert((await debug.stage()).id === "dev" && (await debug.stage()).wave === 41, "entering the loop-2 gate should start loop 3 on Dev / Local");
+assert((await debug.hud()).loop === 3, `wave 41 should be loop 3, got ${(await debug.hud()).loop}`);
 
 await debug.start();
 await debug.jump(10);
@@ -851,6 +873,7 @@ await waitForTheme("dev");
 hud = await debug.hud();
 gateSnap = await debug.gate();
 assert((await debug.stage()).id === "dev" && hud.stageId === "dev", "restart should return to Dev");
+assert(hud.loop === 1 && hud.endless === false, `restart should return to loop 1, got loop=${hud.loop} endless=${hud.endless}`);
 assert((await debug.covers()).length === 0 && envKinds(hud).length === 0, "restart should clear environment objects");
 assert(gateSnap.gatePhase === false && gateSnap.gates.length === 0, "restart should clear gates");
 assert(gateSnap.activeGateEffect == null && gateSnap.freeReroll === false, "restart should clear gate effects");
@@ -862,6 +885,7 @@ await waitForPlaying();
 await debug.title();
 gateSnap = await debug.gate();
 assert((await debug.stage()).id === "dev", "menu exit should reset the stage to Dev");
+assert((await debug.hud()).loop === 1 && (await debug.hud()).endless === false, "menu exit should return to loop 1");
 assert(gateSnap.covers.length === 0 && gateSnap.gates.length === 0, "menu exit should clear covers and gates");
 assert(gateSnap.activeGateEffect == null && gateSnap.selectedGate == null, "menu exit should clear gate effects");
 assert((await page.locator("[data-hud-stage='true']").count()) === 0, "stage HUD should hide in the menu");
