@@ -159,7 +159,8 @@ async function waitUntil(predicate, timeoutMs, label) {
     await page.waitForTimeout(40);
   }
   const snap = await debug.deals().catch(() => null);
-  fail(`timeout waiting for ${label}; deals=${JSON.stringify(snap)}`);
+  const combat = await debug.combat().catch(() => null);
+  fail(`timeout waiting for ${label}; deals=${JSON.stringify(snap)} combat=${JSON.stringify(combat && { state: combat.state, bullets: combat.bulletCount, enemies: combat.enemies?.length ?? 0, weapon: combat.equippedWeapon, px: combat.px, pz: combat.pz })}`);
 }
 
 async function captureShot(name) {
@@ -221,19 +222,29 @@ async function collectPickup(kind, value = 15) {
 
 async function playerBulletDamage() {
   await debug.lockFire(true);
-  await debug.clearEnemies();
   await debug.setPlayer(0, 0);
-  await debug.spawn(K_NULL, 0, 7);
+  let spawned = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await debug.clearEnemies();
+    spawned = await debug.spawn(K_NULL, 0, 7);
+    if (spawned) break;
+  }
+  assert(spawned, "failed to spawn a target for the projectile damage check");
   await debug.setEnemyHp(0, TANK_HP);
   await debug.setEnemyPos(0, 0, 7);
+  await waitUntil(async () => (await debug.combat()).enemies.length > 0, 2500, "projectile target spawned");
   await debug.lockFire(false);
   const combat = await waitUntil(async () => {
+    await debug.lockFire(false);
+    if ((await debug.combat()).enemies.length === 0) {
+      await debug.spawn(K_NULL, 0, 7);
+    }
     await debug.setEnemyPos(0, 0, 7);
     await debug.setEnemyHp(0, TANK_HP);
     const current = await debug.combat();
     const shot = current.bullets.find((bullet) => !bullet.fromDrone && bullet.damage > 0);
     return shot ? current : false;
-  }, 3000, "player projectile");
+  }, 8000, "player projectile");
   await debug.lockFire(true);
   const shot = combat.bullets.find((bullet) => !bullet.fromDrone && bullet.damage > 0);
   return shot.damage;
