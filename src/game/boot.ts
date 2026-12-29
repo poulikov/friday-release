@@ -93,6 +93,12 @@ export function startGame(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement 
     stunEnemies: (duration?: number) => current?.debugStunEnemies(duration),
     openUpgradeSelection: (keys?: UpgradeKey[]) => current?.debugOpenUpgradeSelection(keys),
     combat: () => current?.debugCombatSnapshot(),
+    boss: () => current?.debugBossSnapshot(),
+    bossName: () => current?.debugBossName(),
+    lastBossDamage: () => current?.debugLastBossDamage(),
+    bossDpsBuffer: () => current?.debugBossDpsBuffer(),
+    setBossHp: (hp: number, maxHp?: number) => current?.debugSetBossHp(hp, maxHp),
+    damageBossVolley: (hitCount: number, hitDamage: number) => current?.debugDamageBossVolley(hitCount, hitDamage),
     hotfix: () => {
       const g = current as unknown as { hotfix: number; tryHotfix: () => void } | null;
       if (g) {

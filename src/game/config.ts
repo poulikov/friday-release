@@ -28,6 +28,14 @@ export const MAX_PICKUPS = 130;
 export const MAX_PARTICLES = 340;
 export const VICTORY_WAVE = 10;
 
+/** Boss anti-oneshot: diminishing returns, volley cap, sliding DPS limit, damage floor. */
+export const BOSS_VOLLEY_HIT_MUL = [1, 0.7, 0.5, 0.4] as const;
+export const BOSS_VOLLEY_CAP_RATIO = 0.07;
+export const BOSS_DPS_WINDOW_SEC = 3;
+export const BOSS_DPS_PER_SEC_RATIO = 0.14;
+export const BOSS_DPS_OVERFLOW_MUL = 0.35;
+export const BOSS_DAMAGE_FLOOR_RATIO = 0.3;
+
 export type DifficultyId = 'intern' | 'devops' | 'hardcore';
 
 export interface DifficultySpec {
